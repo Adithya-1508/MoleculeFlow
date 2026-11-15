@@ -20,11 +20,11 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
 
 ## Phase 4: User Story 2
 
-- [ ] T002 [US2] Validate planning contracts in tests/contract/test_planning.py, .github/workflows/check.yml. Prerequisites: A01 and T001. Run OpenAPI and JSON Schema validation, local link resolution and traceability coverage.
+- [x] T002 [US2] Validate planning contracts in tests/contract/test_planning.py, .github/workflows/check.yml. Prerequisites: A01 and T001. Run OpenAPI and JSON Schema validation, local link resolution and traceability coverage.
   - Acceptance: Given an invalid reference or example, when the planning validation runs, then CI fails with the file and error.
   - Required test: TEST-M0-02. Resolve every local reference and validate examples with format checking.
   - Completion evidence: Retain CI report and one intentional-negative result.
-  - Status: Implementation and local verification complete. GitHub Actions evidence and owner merge approval are pending. See the [T002 report](../../docs/operations/t002-verification.md).
+  - Status: **TEST-M0-02 PASS** locally and in GitHub Actions. Owner merge approval is pending. See the [T002 report](../../docs/operations/t002-verification.md).
 ## Phase 5: User Story 3
 
 - [ ] T003 [US3] Prove the local storage profile in deploy/compose.yaml, tests/integration/test_bootstrap.py. Prerequisites: A01 and T002. Set a named volume and bounded connections/processes. Implement metadata-only migrations/000_bootstrap.sql, the locked runner and migration-aware readiness per [the data model](data-model.md#migration-and-readiness).

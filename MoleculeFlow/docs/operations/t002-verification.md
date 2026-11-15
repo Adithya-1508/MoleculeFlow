@@ -3,8 +3,8 @@
 Verified 2026-11-15 for FR-M0-02, NFR-M0-02 and
 [TEST-M0-02](../../specs/001-foundation/quickstart.md#test-m0-02--validate-planning-contracts).
 The working tree was based on the accepted T001 commit
-`2e130098d22a9c821637a55e95796f391303ac64`. Implementation and local
-verification are complete. GitHub Actions verification is pending.
+`2e130098d22a9c821637a55e95796f391303ac64`. Implementation, local verification
+and GitHub Actions verification are complete. TEST-M0-02 passed.
 
 ## Local results
 
@@ -92,5 +92,21 @@ demonstrates the offline OpenAPI lookup. The schema bundle uses a
 registered absolute identifier and retains Draft 2020-12 base URI
 semantics. [JSON Schema Core](https://json-schema.org/draft/2020-12/json-schema-core#name-the-id-keyword)
 
-Owner merge approval is pending. The feature branch requires a passing
-GitHub Actions run for TEST-M0-02 acceptance.
+## GitHub Actions
+
+[PR #1](https://github.com/Adithya-1508/MoleculeFlow/pull/1) targets `main`
+from `feat/t002-contract-validation`. The **MoleculeFlow checks** workflow
+passed on both the [branch push](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/43721751036)
+and the [pull request event](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/43721776747)
+for implementation commit `d2502eb0846ad38b8f7b48fcf96efc0aa4de9a63`.
+
+Run 43721776747 checked out PR merge commit
+`c07082562227672348dd715eff1dc0d5e32f9dfa` against the accepted T001 base.
+Job `checks` (132835131909) succeeded. Locked installation, Ruff lint,
+Ruff formatting, mypy, pytest and report upload each ran successfully.
+Pytest reported 27 passed in 11.01 seconds. The run retains the
+`check-results` JUnit artifact (14164912298).
+
+The [PR checks](https://github.com/Adithya-1508/MoleculeFlow/pull/1/checks)
+show the result for the head that contains this evidence update.
+Owner merge approval is pending.

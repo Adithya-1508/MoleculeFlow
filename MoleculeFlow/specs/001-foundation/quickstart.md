@@ -1,6 +1,7 @@
 # Validation Quickstart: Repository foundation
 
-Planned after implementation. Start the CPU-only Compose profile with `docker compose -f deploy/compose.yaml up -d`. Apply the feature migration if applicable. Run `uv run pytest -m m0` against a fresh test database. Capture each expected observation below.
+Run TEST-M0-01 and TEST-M0-02 with the locked CPU-only Python environment.
+TEST-M0-03 adds the Compose and storage checks below.
 
 ### TEST-M0-01 — Bootstrap a clean environment
 
@@ -13,6 +14,10 @@ Evidence: Retain setup logs, lock hash and host memory measurements.
 ### TEST-M0-02 — Validate planning contracts
 
 Given an invalid reference or example, when the planning validation runs, then CI fails with the file and error.
+
+From `MoleculeFlow/`, follow the [T002 planning checks](../../docs/operations/development.md#t002-planning-checks).
+Run `uv run --no-sync pytest -q tests/contract/test_planning.py` to verify
+the canonical tree and the isolated negative fixtures.
 
 Negative case: Resolve every local reference and validate examples with format checking.
 

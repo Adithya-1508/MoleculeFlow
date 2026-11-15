@@ -5,7 +5,20 @@ requires-python = "==3.12.13"
 dependencies = ["pydantic==2.14.3"]
 
 [dependency-groups]
-dev = ["mypy==2.0.0", "pytest==9.0.3", "ruff==0.15.12"]
+dev = [
+    "jsonschema==4.26.0",
+    "jsonschema-path>=0.5.0",
+    "markdown-it-py>=4.3.0",
+    "mypy==2.0.0",
+    "openapi-spec-validator==0.9.0",
+    "pytest==9.0.3",
+    "pyyaml>=6.0.3",
+    "referencing>=0.37.0",
+    "rfc3339-validator>=0.1.4",
+    "ruff==0.15.12",
+    "types-jsonschema>=4.26.0.20261006",
+    "types-pyyaml>=6.0.12.20261113",
+]
 
 [tool.uv]
 package = false

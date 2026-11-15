@@ -1,0 +1,471 @@
+
+> grep \^PRETTY_NAME= /etc/os-release
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+[exit 0; expected 0; elapsed 0s]
+
+> uname -rm
+6.6.87.2-microsoft-standard-WSL2 x86_64
+[exit 0; expected 0; elapsed 0s]
+
+> nproc
+2
+[exit 0; expected 0; elapsed 0s]
+
+> free -k
+               total        used        free      shared  buff/cache   available
+Mem:         2979572      368636     2276284        3460      409148     2610936
+Swap:        2097152           0     2097152
+[exit 0; expected 0; elapsed 0s]
+
+> df -Pk / /mnt/c
+Filesystem     1024-blocks      Used  Available Capacity Mounted on
+/dev/sdd        1055762868   2035420 1000023976       1% /
+C:\              975503684 803511396  171992288      83% /mnt/c
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv --version
+uv 0.11.17 (x86_64-unknown-linux-gnu)
+[exit 0; expected 0; elapsed 0s]
+
+> uv python find --managed-python 3.12.13
+
+> <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12 --version
+Python 3.12.13
+[exit 0; expected 0; elapsed 0s]
+
+Snapshot a: native Linux filesystem, empty venv and uv cache
+
+> test \! -e .venv
+[exit 0; expected 0; elapsed 0s]
+
+> test \! -e <NATIVE_EXT4_SNAPSHOT>/cache-a
+[exit 0; expected 0; elapsed 0s]
+
+> sha256sum uv.lock
+cd0c59b45671e336fce9509835d955c45a34fb9f033bbceab7396aea5e6a58fe  uv.lock
+[exit 0; expected 0; elapsed 0s]
+
+> cmp <WORKSPACE>/MoleculeFlow/uv.lock uv.lock
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv sync --locked --all-groups --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Using CPython 3.12.13 interpreter at: <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 37 packages in 16ms
+Downloading ast-serialize (1.3MiB)
+Downloading pygments (1.2MiB)
+Downloading ruff (10.8MiB)
+Downloading mypy (14.3MiB)
+Downloading pydantic-core (2.2MiB)
+ Downloaded pygments
+ Downloaded ast-serialize
+ Downloaded pydantic-core
+ Downloaded ruff
+ Downloaded mypy
+Prepared 35 packages in 1m 24s
+Installed 35 packages in 133ms
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + iniconfig==2.3.1
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + lazy-object-proxy==1.13.0
+ + librt==0.16.0
+ + markdown-it-py==4.3.0
+ + mdurl==0.1.2
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + openapi-schema-validator==0.9.0
+ + openapi-spec-validator==0.9.0
+ + packaging==26.3
+ + pathable==0.6.0
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rfc3339-validator==0.1.4
+ + rpds-py==2026.9.1
+ + ruff==0.15.12
+ + six==1.17.0
+ + types-jsonschema==4.26.0.20261006
+ + types-pyyaml==6.0.12.20261113
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+[exit 0; expected 0; elapsed 86s]
+
+> <LINUX_HOME>/.local/bin/uv lock --check --offline --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Resolved 37 packages in 11ms
+[exit 0; expected 0; elapsed 0s]
+
+> uv pip list --format freeze | sort
+annotated-types==0.8.0
+ast-serialize==0.13.1
+attrs==26.1.0
+iniconfig==2.3.1
+jsonschema-path==0.5.0
+jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
+lazy-object-proxy==1.13.0
+librt==0.16.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+mypy-extensions==1.2.0
+mypy==2.0.0
+openapi-schema-validator==0.9.0
+openapi-spec-validator==0.9.0
+packaging==26.3
+pathable==0.6.0
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic-core==2.50.4
+pydantic-settings==2.16.3
+pydantic==2.14.3
+pygments==2.21.0
+pytest==9.0.3
+python-dotenv==1.2.4
+pyyaml==6.0.3
+referencing==0.37.0
+rfc3339-validator==0.1.4
+rpds-py==2026.9.1
+ruff==0.15.12
+six==1.17.0
+types-jsonschema==4.26.0.20261006
+types-pyyaml==6.0.12.20261113
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync ruff check .
+All checks passed!
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync ruff format --check moleculeflow scripts tests
+5 files already formatted
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync mypy
+Success: no issues found in 4 source files
+[exit 0; expected 0; elapsed 6s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync pytest -ra --junitxml=.tmp/check-results.xml
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <NATIVE_EXT4_SNAPSHOT>/a/MoleculeFlow
+configfile: pyproject.toml
+testpaths: tests
+collected 25 items
+
+tests/contract/test_planning.py ..............                           [ 56%]
+tests/unit/test_settings.py ...........                                  [100%]
+
+- generated xml file: <NATIVE_EXT4_SNAPSHOT>/a/MoleculeFlow/.tmp/check-results.xml -
+============================= 25 passed in 13.61s ==============================
+[exit 0; expected 0; elapsed 15s]
+
+> PYTHONHASHSEED=1 uv run --no-sync python scripts/validate_contracts.py
+Passed planning contracts, local links, traceability and upstream integrity.
+[exit 0]
+
+Snapshot b: native Linux filesystem, empty venv and uv cache
+
+> test \! -e .venv
+[exit 0; expected 0; elapsed 0s]
+
+> test \! -e <NATIVE_EXT4_SNAPSHOT>/cache-b
+[exit 0; expected 0; elapsed 0s]
+
+> sha256sum uv.lock
+cd0c59b45671e336fce9509835d955c45a34fb9f033bbceab7396aea5e6a58fe  uv.lock
+[exit 0; expected 0; elapsed 0s]
+
+> cmp <WORKSPACE>/MoleculeFlow/uv.lock uv.lock
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv sync --locked --all-groups --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Using CPython 3.12.13 interpreter at: <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 37 packages in 1ms
+Downloading ast-serialize (1.3MiB)
+Downloading pygments (1.2MiB)
+Downloading ruff (10.8MiB)
+Downloading mypy (14.3MiB)
+Downloading pydantic-core (2.2MiB)
+ Downloaded pygments
+ Downloaded ast-serialize
+ Downloaded pydantic-core
+ Downloaded ruff
+ Downloaded mypy
+Prepared 35 packages in 18.96s
+Installed 35 packages in 126ms
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + iniconfig==2.3.1
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + lazy-object-proxy==1.13.0
+ + librt==0.16.0
+ + markdown-it-py==4.3.0
+ + mdurl==0.1.2
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + openapi-schema-validator==0.9.0
+ + openapi-spec-validator==0.9.0
+ + packaging==26.3
+ + pathable==0.6.0
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rfc3339-validator==0.1.4
+ + rpds-py==2026.9.1
+ + ruff==0.15.12
+ + six==1.17.0
+ + types-jsonschema==4.26.0.20261006
+ + types-pyyaml==6.0.12.20261113
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+[exit 0; expected 0; elapsed 20s]
+
+> <LINUX_HOME>/.local/bin/uv lock --check --offline --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Resolved 37 packages in 1ms
+[exit 0; expected 0; elapsed 0s]
+
+> uv pip list --format freeze | sort
+annotated-types==0.8.0
+ast-serialize==0.13.1
+attrs==26.1.0
+iniconfig==2.3.1
+jsonschema-path==0.5.0
+jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
+lazy-object-proxy==1.13.0
+librt==0.16.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+mypy-extensions==1.2.0
+mypy==2.0.0
+openapi-schema-validator==0.9.0
+openapi-spec-validator==0.9.0
+packaging==26.3
+pathable==0.6.0
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic-core==2.50.4
+pydantic-settings==2.16.3
+pydantic==2.14.3
+pygments==2.21.0
+pytest==9.0.3
+python-dotenv==1.2.4
+pyyaml==6.0.3
+referencing==0.37.0
+rfc3339-validator==0.1.4
+rpds-py==2026.9.1
+ruff==0.15.12
+six==1.17.0
+types-jsonschema==4.26.0.20261006
+types-pyyaml==6.0.12.20261113
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync ruff check .
+All checks passed!
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync ruff format --check moleculeflow scripts tests
+5 files already formatted
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync mypy
+Success: no issues found in 4 source files
+[exit 0; expected 0; elapsed 6s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync pytest -ra --junitxml=.tmp/check-results.xml
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <NATIVE_EXT4_SNAPSHOT>/b/MoleculeFlow
+configfile: pyproject.toml
+testpaths: tests
+collected 25 items
+
+tests/contract/test_planning.py ..............                           [ 56%]
+tests/unit/test_settings.py ...........                                  [100%]
+
+- generated xml file: <NATIVE_EXT4_SNAPSHOT>/b/MoleculeFlow/.tmp/check-results.xml -
+============================= 25 passed in 14.17s ==============================
+[exit 0; expected 0; elapsed 15s]
+
+> PYTHONHASHSEED=2 uv run --no-sync python scripts/validate_contracts.py
+Passed planning contracts, local links, traceability and upstream integrity.
+[exit 0]
+
+> cmp <NATIVE_EXT4_SNAPSHOT>/a-versions <NATIVE_EXT4_SNAPSHOT>/b-versions
+[exit 0; expected 0; elapsed 0s]
+
+> wc -l <NATIVE_EXT4_SNAPSHOT>/a-versions
+35 <NATIVE_EXT4_SNAPSHOT>/a-versions
+[exit 0; expected 0; elapsed 0s]
+
+> cmp <NATIVE_EXT4_SNAPSHOT>/a-valid <NATIVE_EXT4_SNAPSHOT>/b-valid
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync pytest -q tests/unit/test_settings.py
+...........                                                              [100%]
+11 passed in 0.20s
+[exit 0; expected 0; elapsed 1s]
+
+> mkdir -p <NATIVE_EXT4_SNAPSHOT>/without-lock
+[exit 0; expected 0; elapsed 0s]
+
+> cp pyproject.toml .python-version <NATIVE_EXT4_SNAPSHOT>/without-lock
+[exit 0; expected 0; elapsed 0s]
+
+> env UV_PROJECT_ENVIRONMENT=<NATIVE_EXT4_SNAPSHOT>/missing-lock-env <LINUX_HOME>/.local/bin/uv --directory <NATIVE_EXT4_SNAPSHOT>/without-lock sync --locked --all-groups --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Using CPython 3.12.13 interpreter at: <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Creating virtual environment at: <NATIVE_EXT4_SNAPSHOT>/missing-lock-env
+error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+[exit 2; expected 2; elapsed 0s]
+
+> test \! -e <NATIVE_EXT4_SNAPSHOT>/without-lock/uv.lock
+[exit 0; expected 0; elapsed 0s]
+
+> env UV_PROJECT_ENVIRONMENT=<NATIVE_EXT4_SNAPSHOT>/wrong-runtime-env <LINUX_HOME>/.local/bin/uv sync --locked --all-groups --no-python-downloads --python /usr/bin/python3
+Using CPython 3.12.3 interpreter at: /usr/bin/python3
+error: The requested interpreter resolved to Python 3.12.3, which is incompatible with the project's Python requirement: `==3.12.13` (from `project.requires-python`)
+[exit 2; expected 2; elapsed 0s]
+
+> test \! -e <NATIVE_EXT4_SNAPSHOT>/wrong-runtime-env
+[exit 0; expected 0; elapsed 0s]
+
+> sed -i 0\,/#\\/components\\/schemas\\/Health/s//#\\/components\\/schemas\\/MissingHealth/ contracts/openapi.yaml
+[exit 0; expected 0; elapsed 0s]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync python scripts/validate_contracts.py
+contracts/openapi.yaml: reference: /paths/~1healthz/get/responses/200/content/application~1json/schema/$ref cannot resolve '#/components/schemas/MissingHealth' offline
+[exit 1; expected 1; elapsed 1s]
+
+> cmp <NATIVE_EXT4_SNAPSHOT>/a/MoleculeFlow/contracts/openapi.yaml <WORKSPACE>/MoleculeFlow/contracts/openapi.yaml
+[exit 0; expected 0; elapsed 0s]
+
+> free -k
+               total        used        free      shared  buff/cache   available
+Mem:         2979572      379372     1865976        3500      827392     2600200
+Swap:        2097152           0     2097152
+[exit 0; expected 0; elapsed 0s]
+
+> df -Pk / /mnt/c
+Filesystem     1024-blocks      Used Available Capacity Mounted on
+/dev/sdd        1055762868   2345856 999713540       1% /
+C:\              975503684 803785704 171717980      83% /mnt/c
+[exit 0; expected 0; elapsed 0s]
+
+TEST-M0-02 local harness and TEST-M0-01 regressions exited 0.
+
+Follow-up after independent review and malformed schema diagnostic regression
+
+> cmp <WORKSPACE>/MoleculeFlow/uv.lock uv.lock
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv sync --locked --all-groups --no-python-downloads --python 3.12.13
+Using CPython 3.12.13
+Creating virtual environment at: .venv
+Resolved 37 packages in 19ms
+Downloading pygments (1.2MiB)
+Downloading pydantic-core (2.2MiB)
+Downloading mypy (14.3MiB)
+Downloading ast-serialize (1.3MiB)
+Downloading ruff (10.8MiB)
+ Downloaded pygments
+ Downloaded ast-serialize
+ Downloaded pydantic-core
+ Downloaded ruff
+ Downloaded mypy
+Prepared 35 packages in 1m 21s
+Installed 35 packages in 82ms
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + iniconfig==2.3.1
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + lazy-object-proxy==1.13.0
+ + librt==0.16.0
+ + markdown-it-py==4.3.0
+ + mdurl==0.1.2
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + openapi-schema-validator==0.9.0
+ + openapi-spec-validator==0.9.0
+ + packaging==26.3
+ + pathable==0.6.0
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rfc3339-validator==0.1.4
+ + rpds-py==2026.9.1
+ + ruff==0.15.12
+ + six==1.17.0
+ + types-jsonschema==4.26.0.20261006
+ + types-pyyaml==6.0.12.20261113
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv lock --check --offline --no-python-downloads
+Resolved 37 packages in 4ms
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync ruff check .
+All checks passed!
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync ruff format --check moleculeflow scripts tests
+5 files already formatted
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync mypy
+Success: no issues found in 4 source files
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync python scripts/validate_contracts.py
+Passed planning contracts, local links, traceability and upstream integrity.
+[exit 0]
+
+> <LINUX_HOME>/.local/bin/uv run --no-sync pytest -ra --junitxml=.tmp/check-results.xml
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <FINAL_EXT4_SNAPSHOT>/MoleculeFlow
+configfile: pyproject.toml
+testpaths: tests
+collected 27 items
+
+tests/contract/test_planning.py ................                         [ 59%]
+tests/unit/test_settings.py ...........                                  [100%]
+
+- generated xml file: <FINAL_EXT4_SNAPSHOT>/MoleculeFlow/.tmp/check-results.xml -
+============================= 27 passed in 15.61s ==============================
+[exit 0]

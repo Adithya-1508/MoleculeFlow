@@ -1,6 +1,8 @@
 # Requirements to verification
 
-These are planned tests and evidence, with status pending implementation. Feature-local CSV files provide machine-readable mappings.
+Feature-local CSV files provide machine-readable mappings.
+
+[T002 verification evidence](docs/operations/t002-verification.md) covers FR-M0-02 and NFR-M0-02.
 
 | Requirement | Verification | Task | Expected evidence |
 |---|---|---|---|

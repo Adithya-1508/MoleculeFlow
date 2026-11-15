@@ -35,7 +35,7 @@ After a successful sync, run these checks in either shell.
 
 ```text
 uv run --no-sync ruff check .
-uv run --no-sync ruff format --check moleculeflow tests
+uv run --no-sync ruff format --check moleculeflow scripts tests
 uv run --no-sync mypy
 uv run --no-sync pytest -m m0
 uv pip list --format freeze
@@ -61,6 +61,26 @@ overrides, read when the application loads settings.
 These bounds validate configuration inputs. The foundation runs lint, type
 checks and unit tests without starting services. Service-memory measurements
 belong to the later Compose verification.
+
+## T002 planning checks
+
+From `MoleculeFlow/`, run these commands after the locked bootstrap.
+
+```sh
+uv run --no-sync python scripts/validate_contracts.py
+uv run --no-sync pytest -ra --junitxml=.tmp/check-results.xml
+```
+
+The validator checks OpenAPI 3.1, Draft 2020-12 schemas, contract examples
+with format checking, lifecycle and event consistency, local links,
+traceability, and pinned Spec Kit hashes. Resolution uses repository files
+and registered schemas. A violation exits 1 and reports the artifact, rule,
+and location on stderr. The optional positional argument points to a
+disposable copy of the nested project with its workspace files alongside it.
+
+GitHub Actions runs the same Ruff, mypy and pytest gates on Ubuntu 24.04 and
+retains the JUnit report. Pytest runs the canonical validator, injects
+failures into temporary copies, and runs the T001 settings regressions.
 
 ## Operator response
 

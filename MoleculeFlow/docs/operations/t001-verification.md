@@ -60,6 +60,11 @@ lockfile, source, tests, and bootstrap instructions.
 | Locked sync with `uv.lock` omitted | Exit 2 for missing `uv.lock`. No lockfile was generated. |
 | Locked sync with explicit CPython 3.11.6 | Exit 2 for an incompatible runtime. No virtual environment was created. |
 
+The Windows and Linux transcripts differ by one installed version,
+`colorama==0.4.6`. The approved lock installs this pytest dependency
+only when `sys_platform == 'win32'`. Both inventories agree on the
+other 16 distributions.
+
 Windows 11 build 26300 on AMD64 reported 8,419,024,896 bytes of physical
 RAM. Available RAM was 793,808,896 bytes before setup and 939,692,032 after
 the checks. Free disk was 175,862,079,488 bytes before setup, above the

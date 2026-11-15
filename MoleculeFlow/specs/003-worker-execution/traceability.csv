@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M2-01,TEST-M2-01,T201,"Retain two-process claims, replay and epoch rejection transcripts."
+NFR-M2-01,TEST-M2-01,T201,"Retain two-process claims, replay and epoch rejection transcripts."
+FR-M2-02,TEST-M2-02,T202,"Retain canonical output hash, fixture manifest, cancellation cleanup logs and PostgreSQL renewal/audit traces."
+NFR-M2-02,TEST-M2-02,T202,"Retain canonical output hash, fixture manifest, cancellation cleanup logs and PostgreSQL renewal/audit traces."
+FR-M2-03,TEST-M2-03,T203,Retain forced commit/cancel orderings and checksum verification report.
+NFR-M2-03,TEST-M2-03,T203,Retain forced commit/cancel orderings and checksum verification report.

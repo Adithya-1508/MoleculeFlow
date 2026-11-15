@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M6-01,TEST-M6-01,T601,"Retain known-answer fixture, provenance payload and digest-change cases."
+NFR-M6-01,TEST-M6-01,T601,"Retain known-answer fixture, provenance payload and digest-change cases."
+FR-M6-02,TEST-M6-02,T602,"Retain fixture license, hashes, validation and hardware manifest."
+NFR-M6-02,TEST-M6-02,T602,"Retain fixture license, hashes, validation and hardware manifest."
+FR-M6-03,TEST-M6-03,T603,Retain runtime/VRAM samples and approved tolerance or pending certification.
+NFR-M6-03,TEST-M6-03,T603,Retain runtime/VRAM samples and approved tolerance or pending certification.

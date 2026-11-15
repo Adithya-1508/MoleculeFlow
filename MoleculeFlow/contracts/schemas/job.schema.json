@@ -1,0 +1,1318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Job",
+  "$ref": "#/$defs/Job",
+  "$defs": {
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "reason"
+            ]
+          }
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "request_id",
+        "retryable",
+        "details"
+      ]
+    },
+    "Resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu_millicores": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128000
+        },
+        "memory_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "gpu_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gpu_memory_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "cpu_millicores",
+        "memory_bytes",
+        "gpu_count",
+        "gpu_memory_bytes"
+      ]
+    },
+    "JobState": {
+      "type": "string",
+      "enum": [
+        "QUEUED",
+        "RUNNING",
+        "RETRY_WAIT",
+        "SUCCEEDED",
+        "FAILED",
+        "CANCELLED"
+      ]
+    },
+    "Artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "media_type": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "INPUT",
+            "CANDIDATE",
+            "PUBLISHED"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "VERIFIED",
+            "TOMBSTONED"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "sha256",
+        "size_bytes",
+        "media_type",
+        "kind",
+        "status",
+        "created_at"
+      ]
+    },
+    "InputRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "sha256"
+      ]
+    },
+    "JobSubmit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/InputRef"
+          }
+        },
+        "config": {
+          "type": "object",
+          "description": "Validated against pinned model-specific configuration JSON Schema. Unknown keys rejected by that schema."
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "deadline_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_runtime_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "model_version_id",
+        "inputs",
+        "config"
+      ]
+    },
+    "Job": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        },
+        "model_version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "deadline_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_runtime_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "attempt_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cleanup_pending": {
+          "type": "boolean"
+        },
+        "failure_code": {
+          "type": "string"
+        },
+        "next_eligible_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "model_version_id",
+        "manifest_sha256",
+        "priority",
+        "max_runtime_seconds",
+        "created_at",
+        "updated_at",
+        "attempt_count",
+        "cleanup_pending"
+      ]
+    },
+    "JobList": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "next_cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "Cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "ResultManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "attempt_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "execution_manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "artifact_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "media_type": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "name",
+              "artifact_id",
+              "sha256",
+              "media_type"
+            ]
+          }
+        },
+        "validation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "validator_version": {
+              "type": "string"
+            },
+            "passed": {
+              "const": true
+            },
+            "summary": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "validator_version",
+            "passed",
+            "summary"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/ExecutionProvenance"
+        }
+      },
+      "required": [
+        "job_id",
+        "attempt_id",
+        "execution_manifest_sha256",
+        "outputs",
+        "validation",
+        "provenance"
+      ]
+    },
+    "PublishedResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "job_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "attempt_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "manifest": {
+          "$ref": "#/$defs/ResultManifest"
+        },
+        "execution_manifest": {
+          "$ref": "#/$defs/ExecutionManifest"
+        },
+        "committed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "result_id",
+        "job_id",
+        "attempt_id",
+        "manifest_sha256",
+        "manifest",
+        "execution_manifest",
+        "committed_at"
+      ]
+    },
+    "ModelVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "model_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "adapter_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "config_schema_id": {
+          "type": "string"
+        },
+        "resources": {
+          "$ref": "#/$defs/Resources"
+        },
+        "max_runtime_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "max_batch_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "supports_batch": {
+          "type": "boolean"
+        },
+        "license_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "DISABLED"
+          ]
+        }
+      },
+      "required": [
+        "model_version_id",
+        "name",
+        "version",
+        "model_sha256",
+        "adapter_sha256",
+        "config_schema_id",
+        "resources",
+        "max_runtime_seconds",
+        "max_batch_size",
+        "supports_batch",
+        "license_id",
+        "status"
+      ]
+    },
+    "ModelList": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelVersion"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "WorkerRegister": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "boot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "pool": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "model_version_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "reported_resources": {
+          "$ref": "#/$defs/Resources"
+        },
+        "runtime_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "worker_id",
+        "boot_id",
+        "slot_id",
+        "pool",
+        "model_version_ids",
+        "reported_resources",
+        "runtime_sha256"
+      ]
+    },
+    "WorkerSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "slot_state": {
+          "type": "string",
+          "enum": [
+            "IDLE",
+            "BUSY",
+            "QUARANTINED",
+            "DRAINING"
+          ]
+        },
+        "approved_resources": {
+          "$ref": "#/$defs/Resources"
+        },
+        "heartbeat_interval_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "server_time": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "worker_id",
+        "worker_session_id",
+        "worker_epoch",
+        "slot_id",
+        "slot_state",
+        "approved_resources",
+        "heartbeat_interval_seconds",
+        "server_time"
+      ]
+    },
+    "LeaseProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "fence"
+      ]
+    },
+    "Heartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reported_phase": {
+          "type": "string",
+          "enum": [
+            "IDLE",
+            "LOADING",
+            "EXECUTING",
+            "UPLOADING",
+            "CLEANING",
+            "DRAINING"
+          ]
+        },
+        "active_attempt_ids": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "slot_id",
+        "reported_phase",
+        "active_attempt_ids"
+      ]
+    },
+    "HeartbeatReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "server_time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "drain": {
+          "type": "boolean"
+        },
+        "cancel_attempt_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "slot_state": {
+          "type": "string",
+          "enum": [
+            "IDLE",
+            "BUSY",
+            "QUARANTINED",
+            "DRAINING"
+          ]
+        }
+      },
+      "required": [
+        "server_time",
+        "drain",
+        "cancel_attempt_ids",
+        "slot_state"
+      ]
+    },
+    "ClaimRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "max_jobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "slot_id",
+        "request_id",
+        "max_jobs"
+      ]
+    },
+    "ExecutionManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "model_version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "model_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "adapter_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "runtime_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "input_artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Artifact"
+          }
+        },
+        "config": {
+          "type": "object"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "resources": {
+          "$ref": "#/$defs/Resources"
+        },
+        "max_runtime_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "batch_compatibility_key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "job_id",
+        "model_version_id",
+        "model_sha256",
+        "adapter_sha256",
+        "runtime_sha256",
+        "input_artifacts",
+        "config",
+        "seed",
+        "resources",
+        "max_runtime_seconds",
+        "batch_compatibility_key"
+      ]
+    },
+    "ClaimGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "job_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "occupant_generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "lease_expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "attempt_deadline_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "manifest": {
+          "$ref": "#/$defs/ExecutionManifest"
+        },
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "ACTIVE",
+            "REVOKED",
+            "TERMINAL"
+          ]
+        }
+      },
+      "required": [
+        "attempt_id",
+        "job_id",
+        "worker_session_id",
+        "worker_epoch",
+        "slot_id",
+        "occupant_generation",
+        "fence",
+        "lease_expires_at",
+        "attempt_deadline_at",
+        "manifest_sha256",
+        "manifest",
+        "disposition"
+      ]
+    },
+    "ClaimResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "server_time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grants": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/ClaimGrant"
+          }
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30000
+        }
+      },
+      "required": [
+        "request_id",
+        "server_time",
+        "grants",
+        "retry_after_ms"
+      ]
+    },
+    "LeaseRenew": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "LOADING",
+            "EXECUTING",
+            "UPLOADING",
+            "VALIDATING"
+          ]
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "fence",
+        "phase"
+      ]
+    },
+    "LeaseReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "lease_expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "server_time": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "fence",
+        "lease_expires_at",
+        "server_time"
+      ]
+    },
+    "AttemptFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "INFRASTRUCTURE_TRANSIENT",
+            "WORKER_SHUTDOWN",
+            "INPUT_INVALID",
+            "INPUT_CORRUPT",
+            "ADAPTER_ERROR",
+            "OUTPUT_INVALID",
+            "OUT_OF_MEMORY",
+            "RUNTIME_EXCEEDED"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "fence",
+        "code",
+        "message"
+      ]
+    },
+    "ResultCommit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "manifest": {
+          "$ref": "#/$defs/ResultManifest"
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "fence",
+        "manifest_sha256",
+        "manifest"
+      ]
+    },
+    "Cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "worker_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worker_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "occupant_generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "attempt_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "process_exit_verified": {
+          "const": true
+        },
+        "device_cleanup_verified": {
+          "const": true
+        }
+      },
+      "required": [
+        "worker_session_id",
+        "worker_epoch",
+        "slot_id",
+        "occupant_generation",
+        "attempt_ids",
+        "process_exit_verified",
+        "device_cleanup_verified"
+      ]
+    },
+    "CleanupReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "slot_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "slot_state": {
+          "type": "string",
+          "enum": [
+            "IDLE",
+            "QUARANTINED",
+            "DRAINING"
+          ]
+        }
+      },
+      "required": [
+        "slot_id",
+        "slot_state"
+      ]
+    },
+    "Health": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "unavailable"
+          ]
+        },
+        "api_version": {
+          "const": "v1"
+        }
+      },
+      "required": [
+        "status",
+        "api_version"
+      ]
+    },
+    "ExecutionEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "job_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sequence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "JOB_ACCEPTED",
+            "ATTEMPT_CLAIMED",
+            "LEASE_RENEWED",
+            "LEASE_EXPIRED",
+            "ATTEMPT_FAILED",
+            "RETRY_ELIGIBLE",
+            "JOB_CANCELLED",
+            "RESULT_COMMITTED",
+            "JOB_FAILED"
+          ]
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "attempt_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Unsigned decimal encoding; maximum 9223372036854775807; never wrap."
+        },
+        "reason_code": {
+          "type": "string"
+        },
+        "lease_expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "event_id",
+        "job_id",
+        "sequence",
+        "type",
+        "occurred_at"
+      ],
+      "if": {
+        "properties": {
+          "type": {
+            "const": "LEASE_RENEWED"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "attempt_id",
+          "fence",
+          "lease_expires_at"
+        ]
+      }
+    },
+    "MockConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "const": "sha256-input-v1"
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "algorithm",
+        "iterations"
+      ]
+    },
+    "ExecutionProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "model_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "source_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "device_description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "framework_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driver_version": {
+          "type": "string",
+          "description": "Use not-applicable for CPU-only mock."
+        },
+        "precision": {
+          "type": "string"
+        },
+        "deterministic_requested": {
+          "type": "boolean"
+        },
+        "determinism_limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dependency_digests": {
+          "type": "object",
+          "description": "Named weights, MSA databases, templates and preprocessing dependency SHA-256 values; explicit extensible map.",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "required": [
+        "runtime_sha256",
+        "model_sha256",
+        "source_revision",
+        "device_description",
+        "framework_version",
+        "driver_version",
+        "precision",
+        "deterministic_requested",
+        "determinism_limitations",
+        "dependency_digests"
+      ]
+    }
+  }
+}

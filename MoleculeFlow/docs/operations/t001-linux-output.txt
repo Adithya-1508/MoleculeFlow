@@ -1,0 +1,289 @@
+TEST-M0-01 | Ubuntu WSL2 | 2026-11-15
+> uname -srmo
+Linux 6.6.87.2-microsoft-standard-WSL2 x86_64 GNU/Linux
+exit=0; elapsed=0s
+> cat /etc/os-release
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.5 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
+exit=0; elapsed=0s
+> findmnt -n -o SOURCE\,FSTYPE -T <LINUX_VERIFICATION_DIR>
+/dev/sdd ext4
+exit=0; elapsed=0s
+> grep -E \^\(MemTotal\|MemAvailable\|SwapTotal\|SwapFree\): /proc/meminfo
+MemTotal:        2979580 kB
+MemAvailable:    2609764 kB
+SwapTotal:       2097152 kB
+SwapFree:        2097152 kB
+exit=0; elapsed=0s
+> nproc
+2
+exit=0; elapsed=0s
+> df -Pk <LINUX_VERIFICATION_DIR> <WORKSPACE>/MoleculeFlow
+Filesystem     1024-blocks      Used  Available Capacity Mounted on
+/dev/sdd        1055762868   1380908 1000678488       1% /
+C:\              975503684 806148720  169354964      83% /mnt/c
+exit=0; elapsed=0s
+> curl -fsSL https://astral.sh/uv/0.11.17/install.sh -o <LINUX_VERIFICATION_DIR>/uv-install.sh
+exit=0; elapsed=2s
+> env UV_UNMANAGED_INSTALL=<LINUX_HOME>/.local/bin sh <LINUX_VERIFICATION_DIR>/uv-install.sh
+downloading uv 0.11.17 x86_64-unknown-linux-gnu
+installing to <LINUX_HOME>/.local/bin
+  uv
+  uvx
+everything's installed!
+exit=0; elapsed=6s
+> uv --version
+uv 0.11.17 (x86_64-unknown-linux-gnu)
+exit=0; elapsed=0s
+> uv python install 3.12.13
+Downloading cpython-3.12.13-linux-x86_64-gnu (download) (32.5MiB)
+ Downloaded cpython-3.12.13-linux-x86_64-gnu (download)
+Installed Python 3.12.13 in 7.74s
+ + cpython-3.12.13-linux-x86_64-gnu (python3.12)
+exit=0; elapsed=8s
+> uv python find --no-python-downloads 3.12.13
+<LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+exit=0; elapsed=0s
+> <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12 --version
+Python 3.12.13
+exit=0; elapsed=0s
+> /usr/bin/python3 --version
+Python 3.12.3
+exit=0; elapsed=0s
+> sha256sum <WORKSPACE>/MoleculeFlow/uv.lock
+4f6a140f26a8624cfcedb3a943c9fa10bd6c3128d52a7c51b0f2470c277f612b  <WORKSPACE>/MoleculeFlow/uv.lock
+exit=0; elapsed=0s
+
+Snapshot A
+> Copy workspace working tree into A (excluding Git metadata, generated caches and T001 Linux transcript)
+exit=0
+Eight bootstrap inputs match the canonical tree; no .git or .venv exists.
+uv cache absent before sync: <LINUX_VERIFICATION_DIR>/cache-A
+> uv sync --locked --all-groups --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Using CPython 3.12.13 interpreter at: <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 18 packages in 1ms
+Downloading pydantic-core (2.2MiB)
+Downloading pygments (1.2MiB)
+Downloading ast-serialize (1.3MiB)
+Downloading ruff (10.8MiB)
+Downloading mypy (14.3MiB)
+ Downloaded pygments
+ Downloaded ast-serialize
+ Downloaded pydantic-core
+ Downloaded ruff
+ Downloaded mypy
+Prepared 16 packages in 13.46s
+Installed 16 packages in 712ms
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + iniconfig==2.3.1
+ + librt==0.16.0
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + packaging==26.3
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + ruff==0.15.12
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+exit=0; elapsed=14s
+> sha256sum uv.lock
+4f6a140f26a8624cfcedb3a943c9fa10bd6c3128d52a7c51b0f2470c277f612b  uv.lock
+exit=0; elapsed=0s
+> uv run --no-sync ruff check .
+All checks passed!
+exit=0; elapsed=0s
+> uv run --no-sync ruff format --check moleculeflow tests
+3 files already formatted
+exit=0; elapsed=0s
+> uv run --no-sync mypy
+Success: no issues found in 3 source files
+exit=0; elapsed=6s
+> uv run --no-sync pytest -m m0
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <LINUX_VERIFICATION_DIR>/A/MoleculeFlow
+configfile: pyproject.toml
+testpaths: tests
+collected 11 items
+
+tests/unit/test_settings.py ...........                                  [100%]
+
+============================== 11 passed in 0.30s ==============================
+exit=0; elapsed=1s
+> uv pip list --format freeze | sort
+> record_inventory <LINUX_VERIFICATION_DIR>/A.freeze
+annotated-types==0.8.0
+ast-serialize==0.13.1
+iniconfig==2.3.1
+librt==0.16.0
+mypy-extensions==1.2.0
+mypy==2.0.0
+packaging==26.3
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic-core==2.50.4
+pydantic==2.14.3
+pygments==2.21.0
+pytest==9.0.3
+ruff==0.15.12
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+exit=0; elapsed=0s
+
+Snapshot B
+> Copy workspace working tree into B (excluding Git metadata, generated caches and T001 Linux transcript)
+exit=0
+Eight bootstrap inputs match the canonical tree; no .git or .venv exists.
+uv cache absent before sync: <LINUX_VERIFICATION_DIR>/cache-B
+> uv sync --locked --all-groups --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Using CPython 3.12.13 interpreter at: <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 18 packages in 8ms
+Downloading ast-serialize (1.3MiB)
+Downloading pygments (1.2MiB)
+Downloading pydantic-core (2.2MiB)
+Downloading ruff (10.8MiB)
+Downloading mypy (14.3MiB)
+ Downloaded pygments
+ Downloaded ast-serialize
+ Downloaded pydantic-core
+ Downloaded ruff
+ Downloaded mypy
+Prepared 16 packages in 12.10s
+Installed 16 packages in 2.95s
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + iniconfig==2.3.1
+ + librt==0.16.0
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + packaging==26.3
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + ruff==0.15.12
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+exit=0; elapsed=16s
+> sha256sum uv.lock
+4f6a140f26a8624cfcedb3a943c9fa10bd6c3128d52a7c51b0f2470c277f612b  uv.lock
+exit=0; elapsed=0s
+> uv run --no-sync ruff check .
+All checks passed!
+exit=0; elapsed=0s
+> uv run --no-sync ruff format --check moleculeflow tests
+3 files already formatted
+exit=0; elapsed=0s
+> uv run --no-sync mypy
+Success: no issues found in 3 source files
+exit=0; elapsed=12s
+> uv run --no-sync pytest -m m0
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <LINUX_VERIFICATION_DIR>/B/MoleculeFlow
+configfile: pyproject.toml
+testpaths: tests
+collected 11 items
+
+tests/unit/test_settings.py ...........                                  [100%]
+
+============================== 11 passed in 0.83s ==============================
+exit=0; elapsed=3s
+> uv pip list --format freeze | sort
+> record_inventory <LINUX_VERIFICATION_DIR>/B.freeze
+annotated-types==0.8.0
+ast-serialize==0.13.1
+iniconfig==2.3.1
+librt==0.16.0
+mypy-extensions==1.2.0
+mypy==2.0.0
+packaging==26.3
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic-core==2.50.4
+pydantic==2.14.3
+pygments==2.21.0
+pytest==9.0.3
+ruff==0.15.12
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+exit=0; elapsed=0s
+
+Installed inventory comparison
+> test -s <LINUX_VERIFICATION_DIR>/A.freeze
+exit=0; elapsed=0s
+> cmp <LINUX_VERIFICATION_DIR>/A.freeze <LINUX_VERIFICATION_DIR>/B.freeze
+exit=0; elapsed=0s
+> wc -l <LINUX_VERIFICATION_DIR>/A.freeze <LINUX_VERIFICATION_DIR>/B.freeze
+ 16 <LINUX_VERIFICATION_DIR>/A.freeze
+ 16 <LINUX_VERIFICATION_DIR>/B.freeze
+ 32 total
+exit=0; elapsed=0s
+> sha256sum <LINUX_VERIFICATION_DIR>/A.freeze <LINUX_VERIFICATION_DIR>/B.freeze
+f60a79630ee7d18b68f7edd0ed689501784e093605ed30608149c248dcaa439a  <LINUX_VERIFICATION_DIR>/A.freeze
+f60a79630ee7d18b68f7edd0ed689501784e093605ed30608149c248dcaa439a  <LINUX_VERIFICATION_DIR>/B.freeze
+exit=0; elapsed=0s
+
+Negative case: missing lockfile
+> Copy workspace working tree into missing-lock (excluding Git metadata, generated caches and T001 Linux transcript)
+exit=0
+Eight bootstrap inputs match the canonical tree; no .git or .venv exists.
+> rm -- uv.lock
+exit=0; elapsed=0s
+> uv sync --locked --all-groups --no-python-downloads --python <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Using CPython 3.12.13 interpreter at: <LINUX_HOME>/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12
+Creating virtual environment at: .venv
+error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+exit=2; elapsed=0s
+> test \! -e uv.lock
+exit=0; elapsed=0s
+
+Negative case: unsupported Python runtime
+> Copy workspace working tree into unsupported-runtime (excluding Git metadata, generated caches and T001 Linux transcript)
+exit=0
+Eight bootstrap inputs match the canonical tree; no .git or .venv exists.
+> uv sync --locked --all-groups --no-python-downloads --python /usr/bin/python3
+Using CPython 3.12.3 interpreter at: /usr/bin/python3
+error: The requested interpreter resolved to Python 3.12.3, which is incompatible with the project's Python requirement: `==3.12.13` (from `project.requires-python`)
+exit=2; elapsed=0s
+> test \! -e .venv
+exit=0; elapsed=0s
+> sha256sum <WORKSPACE>/MoleculeFlow/uv.lock
+4f6a140f26a8624cfcedb3a943c9fa10bd6c3128d52a7c51b0f2470c277f612b  <WORKSPACE>/MoleculeFlow/uv.lock
+exit=0; elapsed=0s
+> grep -E \^\(MemTotal\|MemAvailable\|SwapTotal\|SwapFree\): /proc/meminfo
+MemTotal:        2979580 kB
+MemAvailable:    2592232 kB
+SwapTotal:       2097152 kB
+SwapFree:        2097152 kB
+exit=0; elapsed=0s
+> nproc
+2
+exit=0; elapsed=0s
+> df -Pk <LINUX_VERIFICATION_DIR> <WORKSPACE>/MoleculeFlow
+Filesystem     1024-blocks      Used  Available Capacity Mounted on
+/dev/sdd        1055762868   1985852 1000073544       1% /
+C:\              975503684 806537340  168966344      83% /mnt/c
+exit=0; elapsed=0s
+
+Linux TEST-M0-01 harness exit=0

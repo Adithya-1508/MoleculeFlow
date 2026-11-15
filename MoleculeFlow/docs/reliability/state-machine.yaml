@@ -1,0 +1,58 @@
+version: 1
+authority: postgresql_primary
+states: [QUEUED, RUNNING, RETRY_WAIT, SUCCEEDED, FAILED, CANCELLED]
+terminal: [SUCCEEDED, FAILED, CANCELLED]
+initial: QUEUED
+clock: post_lock_database_clock_timestamp
+transitions:
+  - from: QUEUED
+    to: RUNNING
+    trigger: claim
+    guards: [eligible_job, idle_approved_slot, within_quota, active_worker_session]
+    effects: [increment_fence, create_attempt, persist_receipt, reserve_slot, append_event]
+  - from: RUNNING
+    to: RUNNING
+    trigger: renew
+    guards: [current_attempt, current_session, current_epoch, current_slot_occupant, current_fence, lease_unexpired, attempt_deadline_unreached]
+    effects: [extend_lease_with_runtime_cap, append_event]
+    event: LEASE_RENEWED
+  - from: RUNNING
+    to: SUCCEEDED
+    trigger: commit
+    guards: [current_attempt, current_session, current_fence, lease_unexpired, immutable_verified_candidates]
+    effects: [insert_unique_result, close_attempt, append_event]
+  - from: RUNNING
+    to: RETRY_WAIT
+    trigger: recoverable_failure
+    guards: [current_attempt, authorized_failure_or_expired_lease, retry_budget_available]
+    effects: [increment_fence, close_attempt, persist_backoff, append_event]
+  - from: RUNNING
+    to: FAILED
+    trigger: terminal_failure
+    guards: [current_attempt, authorized_failure_or_expired_lease, exhausted_or_nonretryable]
+    effects: [increment_fence, close_attempt, append_event]
+  - from: RETRY_WAIT
+    to: QUEUED
+    trigger: reaper
+    guards: [backoff_elapsed, queue_age_within_limit]
+    effects: [append_event]
+  - from: [QUEUED, RETRY_WAIT]
+    to: FAILED
+    trigger: reaper
+    guards: [queue_age_exhausted]
+    effects: [append_event]
+  - from: [QUEUED, RUNNING, RETRY_WAIT]
+    to: CANCELLED
+    trigger: cancel
+    guards: [tenant_authorized]
+    effects: [increment_fence, close_attempt_if_present, append_event]
+terminal_replays:
+  - operation: cancel
+    match: existing_cancelled_job
+    mutation: none
+  - operation: commit
+    match: winning_attempt_and_manifest_digest
+    mutation: none
+physical_cleanup:
+  separate_from_job_state: true
+  release_requires: matching_slot_generation_and_confirmed_process_exit

@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M4-01,TEST-M4-01,T401,Retain mixed-pool grant trace and oversubscription rejection.
+NFR-M4-01,TEST-M4-01,T401,Retain mixed-pool grant trace and oversubscription rejection.
+FR-M4-02,TEST-M4-02,T402,Retain deterministic decisions and calibration histogram.
+NFR-M4-02,TEST-M4-02,T402,Retain deterministic decisions and calibration histogram.
+FR-M4-03,TEST-M4-03,T403,Retain quota race and held-out fairness results.
+NFR-M4-03,TEST-M4-03,T403,Retain quota race and held-out fairness results.

@@ -1,0 +1,46 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+MoleculeFlow/uv.lock text eol=lf
+
+# Byte-preserved paths listed in the pinned Spec Kit source manifest.
+MoleculeFlow/.specify/templates/spec-template.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/templates/plan-template.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/templates/tasks-template.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/templates/checklist-template.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/templates/constitution-template.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/plan.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/analyze.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/clarify.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/tasks.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/LICENSE -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/README.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/bash/check-prerequisites.sh -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/bash/common.sh -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/bash/create-new-feature.sh -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/bash/resolve-template.sh -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/bash/setup-plan.sh -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/bash/setup-tasks.sh -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/powershell/check-prerequisites.ps1 -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/powershell/common.ps1 -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/powershell/create-new-feature.ps1 -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/powershell/resolve-template.ps1 -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/powershell/setup-plan.ps1 -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/powershell/setup-tasks.ps1 -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/python/check_prerequisites.py -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/python/common.py -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/python/create_new_feature.py -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/python/resolve_template.py -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/python/setup_plan.py -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/.specify/scripts/python/setup_tasks.py -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/constitution.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/specify.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/checklist.md -text -filter -ident !eol !working-tree-encoding
+MoleculeFlow/docs/architecture/upstream/templates/commands/converge.md -text -filter -ident !eol !working-tree-encoding
+
+# Byte-preserve generated skills listed in the Codex integration manifest.
+MoleculeFlow/.agents/skills/speckit-*/SKILL.md -text -filter -ident !eol !working-tree-encoding

@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M10-01,TEST-M10-01,T1001,Retain negative authorization and redaction results plus credential rotation trace.
+NFR-M10-01,TEST-M10-01,T1001,Retain negative authorization and redaction results plus credential rotation trace.
+FR-M10-02,TEST-M10-02,T1002,"Retain restore timings, missing-object gate and old-session rejection evidence."
+NFR-M10-02,TEST-M10-02,T1002,"Retain restore timings, missing-object gate and old-session rejection evidence."
+FR-M10-03,TEST-M10-03,T1003,Retain signed or digest-pinned candidate metadata and release checklist.
+NFR-M10-03,TEST-M10-03,T1003,Retain signed or digest-pinned candidate metadata and release checklist.

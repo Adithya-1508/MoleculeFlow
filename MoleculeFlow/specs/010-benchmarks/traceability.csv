@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M9-01,TEST-M9-01,T901,"Retain manifests, raw runs and a report showing baseline and policy deltas."
+NFR-M9-01,TEST-M9-01,T901,"Retain manifests, raw runs and a report showing baseline and policy deltas."
+FR-M9-02,TEST-M9-02,T902,"Retain per-fault replay seed, trace and invariant checks."
+NFR-M9-02,TEST-M9-02,T902,"Retain per-fault replay seed, trace and invariant checks."
+FR-M9-03,TEST-M9-03,T903,"Retain reports with hardware manifest, runtime budget and data checks."
+NFR-M9-03,TEST-M9-03,T903,"Retain reports with hardware manifest, runtime budget and data checks."

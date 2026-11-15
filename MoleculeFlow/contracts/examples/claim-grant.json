@@ -1,0 +1,44 @@
+{
+  "attempt_id": "22222222-2222-4222-8222-222222222222",
+  "job_id": "33333333-3333-4333-8333-333333333333",
+  "worker_session_id": "11111111-1111-4111-8111-111111111111",
+  "worker_epoch": "1",
+  "slot_id": "11111111-1111-4111-8111-111111111111",
+  "occupant_generation": "1",
+  "fence": "1",
+  "lease_expires_at": "2026-11-12T12:01:00Z",
+  "attempt_deadline_at": "2026-11-12T12:01:00Z",
+  "manifest_sha256": "89933bfa3478530faa239407727a95d3f66f957962522dc4bc534110580e1405",
+  "manifest": {
+    "job_id": "33333333-3333-4333-8333-333333333333",
+    "model_version_id": "11111111-1111-4111-8111-111111111111",
+    "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "adapter_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "runtime_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "input_artifacts": [
+      {
+        "artifact_id": "11111111-1111-4111-8111-111111111111",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "size_bytes": 3,
+        "media_type": "application/octet-stream",
+        "kind": "INPUT",
+        "status": "VERIFIED",
+        "created_at": "2026-11-12T12:00:00Z"
+      }
+    ],
+    "config": {
+      "algorithm": "sha256-input-v1",
+      "iterations": 1
+    },
+    "seed": 0,
+    "resources": {
+      "cpu_millicores": 1000,
+      "memory_bytes": 268435456,
+      "gpu_count": 0,
+      "gpu_memory_bytes": 0
+    },
+    "max_runtime_seconds": 60,
+    "batch_compatibility_key": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "disposition": "ACTIVE"
+}

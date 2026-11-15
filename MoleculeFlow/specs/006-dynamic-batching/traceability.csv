@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M5-01,TEST-M5-01,T501,Retain batch equivalence and compatibility test reports.
+NFR-M5-01,TEST-M5-01,T501,Retain batch equivalence and compatibility test reports.
+FR-M5-02,TEST-M5-02,T502,Retain forced cancellation and invalid adapter-output traces.
+NFR-M5-02,TEST-M5-02,T502,Retain forced cancellation and invalid adapter-output traces.
+FR-M5-03,TEST-M5-03,T503,"Retain batch timeline, per-policy report and activation decision."
+NFR-M5-03,TEST-M5-03,T503,"Retain batch timeline, per-policy report and activation decision."

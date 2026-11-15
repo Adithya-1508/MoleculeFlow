@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M3-01,TEST-M3-01,T301,Retain kill/restart timestamps and both renewal/reaper race traces with ordered event rows.
+NFR-M3-01,TEST-M3-01,T301,Retain kill/restart timestamps and both renewal/reaper race traces with ordered event rows.
+FR-M3-02,TEST-M3-02,T302,"Retain seeded property runs, retry schedule trace and exhaustion evidence."
+NFR-M3-02,TEST-M3-02,T302,"Retain seeded property runs, retry schedule trace and exhaustion evidence."
+FR-M3-03,TEST-M3-03,T303,"Retain fault traces for crash before upload, after upload, after commit and during deletion."
+NFR-M3-03,TEST-M3-03,T303,"Retain fault traces for crash before upload, after upload, after commit and during deletion."

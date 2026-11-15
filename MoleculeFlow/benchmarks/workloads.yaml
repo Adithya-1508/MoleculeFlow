@@ -1,0 +1,28 @@
+version: 1
+status: proposed
+seeds: [101, 211, 307, 401, 503]
+warmup_seconds: 30
+measurement_seconds: 180
+drain_timeout_seconds: 300
+workloads:
+  - id: W1
+    worker_counts: [1, 2, 4]
+    offered_jobs_per_second: [1, 5, 10, 20, 40]
+    mock_service_ms: [25, 100, 500]
+  - id: W2
+    policies: [fifo, edf, profile_least_slack]
+    arrivals: [steady, burst, mixed_tenant]
+    profile_errors: [0.0, 0.2, 0.5]
+  - id: W3
+    policies: [single, fixed_window, adaptive_window]
+    max_batch_size: 8
+    max_wait_ms: 25
+  - id: W4
+    fault_points: [submit_before_commit, submit_after_commit, claim_reply_lost, worker_partition, publish_before_commit, publish_after_commit, gc_race, reaper_restart]
+  - id: W5
+    prerequisite: approved_device_and_pinned_boltz_fixture
+    cache_states: [cold, warm]
+  - id: W6
+    api_replica_counts: [1, 2]
+    worker_replica_counts: [1, 2, 4]
+    prerequisite: verified_shared_artifact_backend_for_multiple_api_replicas

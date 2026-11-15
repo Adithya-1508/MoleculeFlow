@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M7-01,TEST-M7-01,T701,"Retain rendered manifests, rollout output and restart evidence."
+NFR-M7-01,TEST-M7-01,T701,"Retain rendered manifests, rollout output and restart evidence."
+FR-M7-02,TEST-M7-02,T702,Retain scale/drain traces and object reads from alternating replicas.
+NFR-M7-02,TEST-M7-02,T702,Retain scale/drain traces and object reads from alternating replicas.
+FR-M7-03,TEST-M7-03,T703,"Retain resource allocation, restore evidence and unsupported profile notes."
+NFR-M7-03,TEST-M7-03,T703,"Retain resource allocation, restore evidence and unsupported profile notes."

@@ -1,0 +1,170 @@
+TEST-M0-01 | Windows x64 | 2026-11-15
+Working-tree uv.lock SHA-256 4F6A140F26A8624CFCEDB3A943C9FA10BD6C3128D52A7C51B0F2470C277F612B
+> uv --version
+uv 0.11.17 (a33a629d6 2026-05-28 x86_64-pc-windows-msvc)
+exit=0; elapsed=0.18s
+> python3.12 --version
+Python 3.12.13
+exit=0; elapsed=0.21s
+> python --version (negative fixture)
+Python 3.11.6
+exit=0; elapsed=0.08s
+> rtk --version
+rtk 1.2.0
+exit=0; elapsed=0.17s
+> host memory and disk via Windows GlobalMemoryStatusEx and shutil.disk_usage
+Windows-11-10.0.26300-SP0 AMD64
+total physical bytes: 8419024896
+available physical bytes: 793808896
+free disk bytes: 175862079488
+exit=0; elapsed=1.27s
+Snapshot A (independent full source copy and fresh .venv; separate copy of seeded uv cache)
+> uv sync --locked --all-groups --no-python-downloads --python <CPython 3.12.13>
+Using CPython 3.12.13 interpreter at: <WINDOWS_UV_PYTHON_DIR>\cpython-3.12-windows-x86_64-none\python.exe
+Creating virtual environment at: .venv
+Resolved 18 packages in 33ms
+Installed 17 packages in 13.91s
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + colorama==0.4.6
+ + iniconfig==2.3.1
+ + librt==0.16.0
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + packaging==26.3
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + ruff==0.15.12
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+exit=0; elapsed=15.50s
+> rtk uv run --no-sync ruff check .
+All checks passed!
+exit=0; elapsed=2.13s
+> rtk uv run --no-sync ruff format --check moleculeflow tests
+3 files already formatted
+exit=0; elapsed=0.55s
+> rtk uv run --no-sync mypy
+Success: no issues found in 3 source files
+exit=0; elapsed=6.87s
+> rtk uv run --no-sync pytest -m m0
+============================= test session starts =============================
+platform win32 -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <WINDOWS_VERIFICATION_DIR>\A
+configfile: pyproject.toml
+testpaths: tests
+collected 11 items
+
+tests\unit\test_settings.py ...........                                  [100%]
+
+============================= 11 passed in 0.60s ==============================
+exit=0; elapsed=3.13s
+> uv pip list --format freeze
+annotated-types==0.8.0
+ast-serialize==0.13.1
+colorama==0.4.6
+iniconfig==2.3.1
+librt==0.16.0
+mypy==2.0.0
+mypy-extensions==1.2.0
+packaging==26.3
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic==2.14.3
+pydantic-core==2.50.4
+pygments==2.21.0
+pytest==9.0.3
+ruff==0.15.12
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+exit=0; elapsed=0.13s
+Installed inventory SHA-256 B3DE6F7C379BBD8BC93040953380F6FF331F4A2E4C2CBE61FA32C1EA23D65694
+Snapshot B (independent full source copy and fresh .venv; separate copy of seeded uv cache)
+> uv sync --locked --all-groups --no-python-downloads --python <CPython 3.12.13>
+Using CPython 3.12.13 interpreter at: <WINDOWS_UV_PYTHON_DIR>\cpython-3.12-windows-x86_64-none\python.exe
+Creating virtual environment at: .venv
+Resolved 18 packages in 44ms
+Installed 17 packages in 13.17s
+ + annotated-types==0.8.0
+ + ast-serialize==0.13.1
+ + colorama==0.4.6
+ + iniconfig==2.3.1
+ + librt==0.16.0
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + packaging==26.3
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + ruff==0.15.12
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+exit=0; elapsed=14.45s
+> rtk uv run --no-sync ruff check .
+All checks passed!
+exit=0; elapsed=2.55s
+> rtk uv run --no-sync ruff format --check moleculeflow tests
+3 files already formatted
+exit=0; elapsed=1.05s
+> rtk uv run --no-sync mypy
+Success: no issues found in 3 source files
+exit=0; elapsed=8.80s
+> rtk uv run --no-sync pytest -m m0
+============================= test session starts =============================
+platform win32 -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <WINDOWS_VERIFICATION_DIR>\B
+configfile: pyproject.toml
+testpaths: tests
+collected 11 items
+
+tests\unit\test_settings.py ...........                                  [100%]
+
+============================= 11 passed in 0.73s ==============================
+exit=0; elapsed=3.87s
+> uv pip list --format freeze
+annotated-types==0.8.0
+ast-serialize==0.13.1
+colorama==0.4.6
+iniconfig==2.3.1
+librt==0.16.0
+mypy==2.0.0
+mypy-extensions==1.2.0
+packaging==26.3
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic==2.14.3
+pydantic-core==2.50.4
+pygments==2.21.0
+pytest==9.0.3
+ruff==0.15.12
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+exit=0; elapsed=0.18s
+Installed inventory SHA-256 B3DE6F7C379BBD8BC93040953380F6FF331F4A2E4C2CBE61FA32C1EA23D65694
+Installed inventories identical (17 packages)
+Negative case missing-lock
+> uv sync --locked --all-groups --no-python-downloads --python <CPython 3.12.13>
+Using CPython 3.12.13 interpreter at: <WINDOWS_UV_PYTHON_DIR>\cpython-3.12-windows-x86_64-none\python.exe
+Creating virtual environment at: .venv
+error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+exit=2; elapsed=0.92s
+uv.lock still absent
+Negative case unsupported-runtime
+> uv sync --locked --all-groups --no-python-downloads --python <CPython 3.11.6>
+Using CPython 3.11.6 interpreter at: <WINDOWS_UNSUPPORTED_PYTHON>
+error: The requested interpreter resolved to Python 3.11.6, which is incompatible with the project's Python requirement: `==3.12.13` (from `project.requires-python`)
+exit=2; elapsed=0.11s
+No virtual environment created
+> host memory and disk via Windows GlobalMemoryStatusEx and shutil.disk_usage
+Windows-11-10.0.26300-SP0 AMD64
+total physical bytes: 8419024896
+available physical bytes: 939692032
+free disk bytes: 175585689600
+exit=0; elapsed=0.97s

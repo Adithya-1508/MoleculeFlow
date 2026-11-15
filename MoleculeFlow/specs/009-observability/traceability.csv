@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M8-01,TEST-M8-01,T801,"Retain trace screenshot or export, event sequence and exporter-off run."
+NFR-M8-01,TEST-M8-01,T801,"Retain trace screenshot or export, event sequence and exporter-off run."
+FR-M8-02,TEST-M8-02,T802,"Retain scrape fixture, label cardinality test and event reconciliation counts."
+NFR-M8-02,TEST-M8-02,T802,"Retain scrape fixture, label cardinality test and event reconciliation counts."
+FR-M8-03,TEST-M8-03,T803,Retain alert timeline and tested runbook outcomes.
+NFR-M8-03,TEST-M8-03,T803,Retain alert timeline and tested runbook outcomes.

@@ -1,0 +1,7 @@
+requirement,test,task,evidence
+FR-M0-01,TEST-M0-01,T001,"Retain setup logs, lock hash and host memory measurements."
+NFR-M0-01,TEST-M0-01,T001,"Retain setup logs, lock hash and host memory measurements."
+FR-M0-02,TEST-M0-02,T002,Retain CI report and one intentional-negative result.
+NFR-M0-02,TEST-M0-02,T002,Retain CI report and one intentional-negative result.
+FR-M0-03,TEST-M0-03,T003,"Retain Compose logs, readiness outcomes and timing, migration history/checksums, transaction race and rollback traces, and peak memory."
+NFR-M0-03,TEST-M0-03,T003,"Retain Compose logs, readiness outcomes and timing, migration history/checksums, transaction race and rollback traces, and peak memory."

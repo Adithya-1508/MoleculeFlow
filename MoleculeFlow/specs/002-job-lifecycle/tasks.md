@@ -1,0 +1,39 @@
+# Tasks: Durable job lifecycle
+
+**Input**: [spec](spec.md), [plan](plan.md), [research](research.md), [entities](data-model.md), [contracts](contracts/README.md).
+
+## Phase 1: Setup
+
+Confirm predecessor evidence and establish isolated test DB and CPU profile.
+
+## Phase 2: Foundational
+
+Review endpoint scope, invariants and acceptance fixtures. Add failing acceptance tests before enabling behavior.
+
+## Phase 3: User Story 1
+
+- [ ] T101 [US1] Submit a durable job in src/moleculeflow/api/jobs.py, src/moleculeflow/db/submission.py, migrations/001_lifecycle.sql. Prerequisites: M0 and reviewed feature contracts. Create tenant, model, artifact, job, input, key and event tables. Serialize quota and key resolution on tenant row. Return only after commit.
+  - Acceptance: Given a valid model and uploaded input, when I submit twice with the same key and body, then one queued job exists and both responses identify it.
+  - Required test: TEST-M1-01. Same key with different normalized body fails. Concurrent submits cannot exceed quota.
+  - Completion evidence: Retain two-session SQL race test, API contract evidence and restart logs.
+## Phase 4: User Story 2
+
+- [ ] T102 [US2] Upload and retrieve tenant inputs in src/moleculeflow/api/artifacts.py, src/moleculeflow/artifacts/local.py. Prerequisites: M0 and T101. Use server-generated paths, bounded streaming, durability before DB registration and an unlinked orphan cleanup policy.
+  - Acceptance: Given malformed, oversized or unauthorized input, when I attempt upload or retrieval, then the API rejects it and no job can reference it.
+  - Required test: TEST-M1-02. Enforce streamed bytes independently of Content-Length, verify SHA-256 and prevent traversal.
+  - Completion evidence: Retain chunked oversized request test, ownership tests and corrupt-read evidence.
+## Phase 5: User Story 3
+
+- [ ] T103 [US3] Query and cancel work in src/moleculeflow/api/lifecycle.py, src/moleculeflow/db/transitions.py. Prerequisites: M0 and T102. Use stable keyset pagination and guarded cancel transaction. M2 extends cancellation to RUNNING without changing wire shape.
+  - Acceptance: Given a queued job, when I cancel twice, then the state stays CANCELLED and there is one cancellation event.
+  - Required test: TEST-M1-03. Stable pagination and generic not-found for cross-tenant IDs.
+  - Completion evidence: Retain cancel-vs-submit/read tests and pagination fixture results.
+
+## Final Phase: Polish and verification
+
+Run [quickstart](quickstart.md), update evidence references and record constitution gate review.
+
+## Dependencies & Execution Order
+
+Implement in checklist order because the journeys share setup and state. Independent test fixtures may be authored in parallel once interfaces are frozen. Stop after this milestone passes its gates.
+

@@ -1,0 +1,171 @@
+{
+  "commit": "979b0a3c1277283371c9901ad0eed04b64a99997",
+  "retrieved": "2026-11-12",
+  "files": [
+    {
+      "path": ".specify/templates/spec-template.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/spec-template.md",
+      "sha256": "3945437fc35cd30a5b2bf7beea680337c3516826d3efa5a6b92c4a7eca1ba28e"
+    },
+    {
+      "path": ".specify/templates/plan-template.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/plan-template.md",
+      "sha256": "dfba43da2b2a207ff8c177a0fba03af074fd45e261696b4b64172041fad2e992"
+    },
+    {
+      "path": ".specify/templates/tasks-template.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/tasks-template.md",
+      "sha256": "1e448e9153462e8c5b5a55231a54c756d870a82950d4dd9425a2bf5b7008a0d9"
+    },
+    {
+      "path": ".specify/templates/checklist-template.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/checklist-template.md",
+      "sha256": "c65b7f10aa9a965ea9c7f4e879d4ab0240665473731c5e9e638c4acb3ca9afc4"
+    },
+    {
+      "path": ".specify/templates/constitution-template.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/constitution-template.md",
+      "sha256": "ce7549540fa45543cca797a150201d868e64495fdff39dc38246fb17bd4024b3"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/plan.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/plan.md",
+      "sha256": "206a0386d20b3eed4c087a4d9de247a3e7b2b59348bf3c801fc74f63ca2726a5"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/analyze.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/analyze.md",
+      "sha256": "ffe0640ebe778795737937f2d4ec6f0149d7d55b72692e25369a668f985d1dfe"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/clarify.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/clarify.md",
+      "sha256": "5260d798c5671deb9ac7e59d6ffdb69b30c26fb28878d3cc25e30fb71cacc734"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/tasks.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/tasks.md",
+      "sha256": "2f9176c6e7c23d2a83d2bd018ffa1e67aee977389a57f2a3fe35fe987b425944"
+    },
+    {
+      "path": "docs/architecture/upstream/LICENSE",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/LICENSE",
+      "sha256": "2510b446bc1f0cf9702453075d20cd88631e20e5642658edb7325d9c1eb534f7"
+    },
+    {
+      "path": "docs/architecture/upstream/README.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/README.md",
+      "sha256": "076c7ae6d7f58798a0c063ad398356bf64f1ce1002202b5f215a83d893c6fa29"
+    },
+    {
+      "path": ".specify/scripts/bash/check-prerequisites.sh",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/bash/check-prerequisites.sh",
+      "sha256": "38f5e2c8150ee35ee62a5ae3aec66be8bdb15a9805ba20cc3974acdecb6c5e10"
+    },
+    {
+      "path": ".specify/scripts/bash/common.sh",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/bash/common.sh",
+      "sha256": "53cb1c23e349db4586c272436ce35c6e2f36a9c0b5351a85e0b216d9887a26b7"
+    },
+    {
+      "path": ".specify/scripts/bash/create-new-feature.sh",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/bash/create-new-feature.sh",
+      "sha256": "1e422acb000ab106b63ba1f9f9258bbcdc5b5c93f4e9f88588c0e671ad61b872"
+    },
+    {
+      "path": ".specify/scripts/bash/resolve-template.sh",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/bash/resolve-template.sh",
+      "sha256": "829e227096abc8bf0889889ec9f792f503ca5d395b7836a8a7eb739ee75214e7"
+    },
+    {
+      "path": ".specify/scripts/bash/setup-plan.sh",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/bash/setup-plan.sh",
+      "sha256": "d378ec66ba20d2da01c71dad8935062c1c27f0bba890be9a6d3dda52ea056a4e"
+    },
+    {
+      "path": ".specify/scripts/bash/setup-tasks.sh",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/bash/setup-tasks.sh",
+      "sha256": "0f7d7e996ed4a26ab7bf09bf10540366ee402b930a4a9cbc0ee7bc6a8bd0013b"
+    },
+    {
+      "path": ".specify/scripts/powershell/check-prerequisites.ps1",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/powershell/check-prerequisites.ps1",
+      "sha256": "6763a899f957f8ca8e34973730871fee7621d7b17f722373345b57e175f48fce"
+    },
+    {
+      "path": ".specify/scripts/powershell/common.ps1",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/powershell/common.ps1",
+      "sha256": "c4816519ffb0b930427559b3ec729ef04a56162f4ef334958c8c50a3f92def9d"
+    },
+    {
+      "path": ".specify/scripts/powershell/create-new-feature.ps1",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/powershell/create-new-feature.ps1",
+      "sha256": "481c7368541a816b1679e5ed65fa9e5aea84b09f8be3a02ff8a340e3b48dd58a"
+    },
+    {
+      "path": ".specify/scripts/powershell/resolve-template.ps1",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/powershell/resolve-template.ps1",
+      "sha256": "e49c565a09902e4ebd4b5a51c4e014d5067fdee5b1592f15cb44ef31f430d745"
+    },
+    {
+      "path": ".specify/scripts/powershell/setup-plan.ps1",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/powershell/setup-plan.ps1",
+      "sha256": "5939ef98418e8dc8cc722ef53ba359fc814f3d2a9fd7620f04e8d145a7041f1a"
+    },
+    {
+      "path": ".specify/scripts/powershell/setup-tasks.ps1",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/powershell/setup-tasks.ps1",
+      "sha256": "d01c8d9b4d4261d0e7caa590dcacaba6327ed4cc8630b31337c7eb133e95d305"
+    },
+    {
+      "path": ".specify/scripts/python/check_prerequisites.py",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/python/check_prerequisites.py",
+      "sha256": "367e0e7cf8d384167aa60d2a99ba8d40ef9ca1e49b8a35f3ec44c9c759416600"
+    },
+    {
+      "path": ".specify/scripts/python/common.py",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/python/common.py",
+      "sha256": "3715c954539619dcfbe1d4ea825b12c74c658763722544625939bc65391904a7"
+    },
+    {
+      "path": ".specify/scripts/python/create_new_feature.py",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/python/create_new_feature.py",
+      "sha256": "bbea1d8d3c3275fccb4fb02c40a244446657385caf72211c1853376ca78f7295"
+    },
+    {
+      "path": ".specify/scripts/python/resolve_template.py",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/python/resolve_template.py",
+      "sha256": "9e383c7f1e4cdbb2367e390457d5f47839bf96ca76451be87bd89465e638c2f3"
+    },
+    {
+      "path": ".specify/scripts/python/setup_plan.py",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/python/setup_plan.py",
+      "sha256": "3738fbdc16a1418a12079c974208123c815866fc0401060e9c41a37d2c8e9eaa"
+    },
+    {
+      "path": ".specify/scripts/python/setup_tasks.py",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/scripts/python/setup_tasks.py",
+      "sha256": "124a0a2ea5f213edf90c01b34d9f68d2609b20d1a1964c06106ed91ccb490ae1"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/constitution.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/constitution.md",
+      "sha256": "a915ba6ae5fdbd499c143204eab3888b95a0ff0656e2c16b40282375acb5902c"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/specify.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/specify.md",
+      "sha256": "e3e7595ef13e1f05fd8dd72f794f1f46fe6074beb6abb0602c6ab036312c5a02"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/checklist.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/checklist.md",
+      "sha256": "1192784f378fb977b408b72ca1bfb8fc55e129519f3f44bc5d0a7e152c480654"
+    },
+    {
+      "path": "docs/architecture/upstream/templates/commands/converge.md",
+      "source": "https://raw.githubusercontent.com/github/spec-kit/979b0a3c1277283371c9901ad0eed04b64a99997/templates/commands/converge.md",
+      "sha256": "4fb017b2869ad02d58aafe272a90077187ce4231f08effee6f340b0f3a07fc16"
+    }
+  ]
+}

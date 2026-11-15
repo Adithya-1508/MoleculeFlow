@@ -1,0 +1,68 @@
+{
+  "result_id": "11111111-1111-4111-8111-111111111111",
+  "job_id": "33333333-3333-4333-8333-333333333333",
+  "attempt_id": "22222222-2222-4222-8222-222222222222",
+  "manifest_sha256": "5fcbfa699446ccf30e24c4da81ef6360d351c4ae01b3e93e77f88c591a1ee1e2",
+  "manifest": {
+    "job_id": "33333333-3333-4333-8333-333333333333",
+    "attempt_id": "22222222-2222-4222-8222-222222222222",
+    "execution_manifest_sha256": "89933bfa3478530faa239407727a95d3f66f957962522dc4bc534110580e1405",
+    "outputs": [
+      {
+        "name": "prediction.json",
+        "artifact_id": "11111111-1111-4111-8111-111111111111",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "application/json"
+      }
+    ],
+    "validation": {
+      "validator_version": "mock-v1",
+      "passed": true,
+      "summary": "Output digest and JSON structure match."
+    },
+    "provenance": {
+      "runtime_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "source_revision": "fixture-revision-not-production",
+      "device_description": "CPU fixture",
+      "framework_version": "python3.12",
+      "driver_version": "not-applicable",
+      "precision": "integer-and-bytes",
+      "deterministic_requested": true,
+      "determinism_limitations": [],
+      "dependency_digests": {}
+    }
+  },
+  "execution_manifest": {
+    "job_id": "33333333-3333-4333-8333-333333333333",
+    "model_version_id": "11111111-1111-4111-8111-111111111111",
+    "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "adapter_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "runtime_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "input_artifacts": [
+      {
+        "artifact_id": "11111111-1111-4111-8111-111111111111",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "size_bytes": 3,
+        "media_type": "application/octet-stream",
+        "kind": "INPUT",
+        "status": "VERIFIED",
+        "created_at": "2026-11-12T12:00:00Z"
+      }
+    ],
+    "config": {
+      "algorithm": "sha256-input-v1",
+      "iterations": 1
+    },
+    "seed": 0,
+    "resources": {
+      "cpu_millicores": 1000,
+      "memory_bytes": 268435456,
+      "gpu_count": 0,
+      "gpu_memory_bytes": 0
+    },
+    "max_runtime_seconds": 60,
+    "batch_compatibility_key": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "committed_at": "2026-11-12T12:00:00Z"
+}

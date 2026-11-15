@@ -1,0 +1,10 @@
+{
+  "event_id": "57cfe965-d2a3-4617-984d-fada8fd7bc4c",
+  "job_id": "10000000-0000-4000-8000-000000000001",
+  "sequence": "3",
+  "type": "LEASE_RENEWED",
+  "occurred_at": "2026-11-12T08:00:15Z",
+  "attempt_id": "20000000-0000-4000-8000-000000000001",
+  "fence": "1",
+  "lease_expires_at": "2026-11-12T08:01:15Z"
+}

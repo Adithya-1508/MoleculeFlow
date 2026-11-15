@@ -1,0 +1,12 @@
+{
+  "job-submit.json": "JobSubmit",
+  "job.json": "Job",
+  "claim-request.json": "ClaimRequest",
+  "claim-empty.json": "ClaimResponse",
+  "lease-renew.json": "LeaseRenew",
+  "lease-renewed-event.json": "ExecutionEvent",
+  "error-stale.json": "Error",
+  "claim-grant.json": "ClaimGrant",
+  "result-commit.json": "ResultCommit",
+  "published-result.json": "PublishedResult"
+}

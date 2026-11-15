@@ -1,0 +1,7 @@
+{
+  "code": "STALE_LEASE",
+  "message": "Attempt authority is no longer current.",
+  "request_id": "11111111-1111-4111-8111-111111111111",
+  "retryable": false,
+  "details": []
+}

@@ -25,4 +25,6 @@ merged the CI trigger correction. Post-merge CI passed on main at
 - **T002.** The [T002 verification report](t002-verification.md) records
   contract validation, the intentional failure, T001 regressions and CI results.
 - **T003.** The [T003 verification report](t003-verification.md) records the
-  PostgreSQL image, migration checks, readiness and local resource evidence.
+  PostgreSQL image, migration checks, readiness, local resource evidence
+  and the passing implementation CI run. TEST-M0-03 passed on Ubuntu WSL2.
+  [PR #3](https://github.com/Adithya-1508/MoleculeFlow/pull/3) awaits owner review.

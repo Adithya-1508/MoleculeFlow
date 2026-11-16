@@ -108,3 +108,21 @@ The [WSL2 command transcript](t003-linux-output.txt) includes exit codes,
 dependency inventories, readiness timings, ledger and sentinel values, and
 the CLI smoke. The [Compose transcript](t003-postgres-output.txt) includes
 the PostgreSQL logs, restart, resource limits and individual memory samples.
+
+## Pull request verification
+
+[PR #3](https://github.com/Adithya-1508/MoleculeFlow/pull/3) targets
+`main` from `feat/t003-postgres-foundation`. The implementation run
+43873456276 was triggered by `pull_request` for head
+`dd9ac8906e721d9433722e66f8d110e491125bbe`. Checkout recorded the tested
+merge commit `ce4ef529c821921056189e79840c6ca8e4cc2108`.
+[GitHub Actions run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/43873456276)
+
+Job `checks` (133320303475) succeeded. The locked install, Ruff lint
+and formatting, strict mypy, PostgreSQL startup and restart, suite,
+teardown, and both artifact uploads succeeded. The downloaded JUnit
+report showed 44 passed with zero failures, errors or skips, including
+all 17 PostgreSQL integration tests. The retained artifacts are
+`check-results` (14228283958) and `postgres-diagnostics` (14228254009).
+The PR records the workflow result for its final head. Owner approval
+is pending.

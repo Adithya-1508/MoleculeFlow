@@ -212,20 +212,91 @@ def test_ledger_delete_rewrite_rule(database: tuple[str, str]) -> None:
         ),
         ("type", "CREATE DOMAIN public.orphan AS int"),
         ("extension", "CREATE EXTENSION hstore"),
+        ("collation", 'CREATE COLLATION public.orphan FROM pg_catalog."C"'),
+        ("large object", "SELECT lo_from_bytea(0, decode('010203', 'hex'))"),
+        ("explicit low-OID large object", "SELECT lo_create(42)"),
+        ("cast between pinned types", "CREATE CAST (date AS integer) WITH INOUT"),
+        ("foreign-data wrapper", "CREATE FOREIGN DATA WRAPPER orphan"),
+        (
+            "access method",
+            "CREATE ACCESS METHOD orphan TYPE TABLE HANDLER heap_tableam_handler",
+        ),
+        ("publication", "CREATE PUBLICATION orphan"),
+        (
+            "text search configuration",
+            "CREATE TEXT SEARCH CONFIGURATION public.orphan "
+            "(COPY = pg_catalog.english)",
+        ),
+        (
+            "default privileges",
+            "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO moleculeflow_readiness",
+        ),
     ],
 )
 def test_refuses_untracked_objects(
     database: tuple[str, str], kind: str, statement: str
 ) -> None:
-    admin, _ = database
+    admin, reader = database
     with psycopg.connect(admin, autocommit=True, connect_timeout=3) as connection:
         connection.execute(statement)
-        with pytest.raises(migrations.MigrationError, match="untracked"):
-            migrations.migrate(connection)
-        assert connection.execute(
-            "SELECT to_regnamespace('moleculeflow_meta')"
-        ).fetchone() == (None,)
-    print(f"bootstrap refused untracked {kind}; metadata remains absent")
+        assert_dirty_database(connection, reader, kind)
+
+
+def assert_dirty_database(
+    connection: psycopg.Connection[tuple[object, ...]], reader: str, kind: str
+) -> None:
+    rejection = None
+    try:
+        migrations.migrate(connection)
+    except migrations.MigrationError as error:
+        rejection = error
+    metadata = connection.execute(
+        "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
+    ).fetchone()
+    with TestClient(create_app(Settings(database_dsn=SecretStr(reader)))) as client:
+        response = client.get("/readyz")
+    print(
+        f"{kind}: rejected={rejection is not None}, metadata={metadata}, "
+        f"readiness HTTP {response.status_code}"
+    )
+    assert rejection is not None and "untracked" in str(rejection)
+    assert metadata == (False,)
+    assert_unavailable(response)
+
+
+def test_refuses_database_subscription(database: tuple[str, str]) -> None:
+    admin, reader = database
+    with psycopg.connect(admin, autocommit=True, connect_timeout=3) as connection:
+        connection.execute(
+            "CREATE SUBSCRIPTION orphan CONNECTION 'dbname=unused' PUBLICATION unused "
+            "WITH (connect = false, slot_name = NONE)"
+        )
+        try:
+            assert_dirty_database(connection, reader, "database subscription")
+        finally:
+            connection.execute("DROP SUBSCRIPTION orphan")
+
+
+def test_bootstrap_allows_session_temporary_objects(database: tuple[str, str]) -> None:
+    admin, reader = database
+    with psycopg.connect(admin, autocommit=True, connect_timeout=3) as temporary:
+        temporary.execute(
+            "CREATE TEMP TABLE scratch "
+            "(id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
+            " payload text DEFAULT 'temporary' CHECK (length(payload) > 0));"
+            "CREATE INDEX ON scratch (payload);"
+            "CREATE TEMP VIEW scratch_view AS SELECT * FROM scratch;"
+            "INSERT INTO scratch DEFAULT VALUES"
+        )
+        assert migrate(admin)
+        assert temporary.execute("SELECT * FROM scratch_view").fetchone() == (
+            1,
+            "temporary",
+        )
+        with TestClient(create_app(Settings(database_dsn=SecretStr(reader)))) as client:
+            check_ready(
+                client, 200, "bootstrap with live temporary objects in another session"
+            )
 
 
 def test_malformed_dsn_does_not_leak(caplog: pytest.LogCaptureFixture) -> None:

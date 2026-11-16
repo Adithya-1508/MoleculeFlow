@@ -2,8 +2,10 @@ import os
 import sys
 from hashlib import sha256
 from pathlib import Path
+from typing import cast
 
 import psycopg
+from psycopg import sql
 from psycopg.pq import TransactionStatus
 
 # Keep the gate and writer on the same database-scoped advisory lock.
@@ -11,26 +13,38 @@ MIGRATION_LOCK = 0x4D6F6C6563756C65
 BOOTSTRAP_PATH = Path(__file__).resolve().parents[1] / "migrations/000_bootstrap.sql"
 SUPPORTED = [(0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166")]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
-# PostgreSQL assigns OIDs below 16384 to the pinned image's initdb objects.
-HAS_UNTRACKED_OBJECTS = """
-    SELECT EXISTS (
-        SELECT 1 FROM pg_namespace n
-        WHERE n.nspname !~ '^pg_(toast_)?temp_[0-9]+$'
-        AND (
-            n.oid >= 16384
-            OR EXISTS (
-                SELECT 1 FROM pg_class WHERE relnamespace = n.oid AND oid >= 16384
-            )
-            OR EXISTS (
-                SELECT 1 FROM pg_proc WHERE pronamespace = n.oid AND oid >= 16384
-            )
-            OR EXISTS (
-                SELECT 1 FROM pg_type WHERE typnamespace = n.oid AND oid >= 16384
-            )
-        )
-        UNION ALL SELECT 1 FROM pg_extension WHERE oid >= 16384
-    )
+OBJECT_CATALOGS = """
+    SELECT c.relname::text, c.oid
+    FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+    WHERE c.relnamespace = 'pg_catalog'::regnamespace
+      AND c.relkind = 'r' AND c.oid < 16384 AND NOT c.relisshared
+      AND a.attname = 'oid' AND a.atttypid = 'oid'::regtype
+      AND c.relname <> 'pg_largeobject_metadata'
+    ORDER BY c.oid
 """
+HAS_UNTRACKED_OBJECTS = sql.SQL("""
+    WITH RECURSIVE temporary_objects(classid, objid) AS (
+        SELECT 'pg_namespace'::regclass::oid, oid
+        FROM pg_namespace WHERE nspname ~ '^pg_(toast_)?temp_[0-9]+$'
+        UNION
+        SELECT d.classid, d.objid
+        FROM pg_depend d JOIN temporary_objects t
+          ON (d.refclassid, d.refobjid) = (t.classid, t.objid)
+        WHERE t.classid = 'pg_namespace'::regclass OR d.deptype IN ('a', 'i', 'P', 'S')
+    )
+    SELECT EXISTS (
+        SELECT 1 FROM ({}) AS candidate
+        WHERE NOT EXISTS (
+            SELECT 1 FROM temporary_objects t
+            WHERE (t.classid, t.objid) = (candidate.classid, candidate.objid)
+        )
+        UNION ALL SELECT 1 FROM pg_largeobject_metadata
+        UNION ALL SELECT 1 FROM pg_subscription
+          WHERE subdbid = (
+              SELECT oid FROM pg_database WHERE datname = current_database()
+          )
+    )
+""")
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
@@ -108,6 +122,20 @@ def validate_history(history: list[tuple[object, ...]]) -> None:
         raise MigrationError("migration checksum mismatch")
 
 
+def _has_untracked_objects(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
+    # Initdb reserves lower OIDs. Large objects can also have explicitly chosen OIDs.
+    catalogs = connection.execute(OBJECT_CATALOGS).fetchall()
+    objects = sql.SQL(" UNION ALL ").join(
+        sql.SQL(
+            "SELECT {}::oid AS classid, oid AS objid FROM {} WHERE oid >= 16384"
+        ).format(sql.Literal(oid), sql.Identifier("pg_catalog", cast(str, name)))
+        for name, oid in catalogs
+    )
+    return connection.execute(HAS_UNTRACKED_OBJECTS.format(objects)).fetchone() == (
+        True,
+    )
+
+
 def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
     """Apply migration 000 in one top-level transaction, or report an exact match."""
     version, digest = SUPPORTED[0]
@@ -130,7 +158,7 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
             validate_structure(connection.execute(READ_STRUCTURE).fetchone())
             validate_history(connection.execute(READ_LEDGER).fetchall())
             return False
-        if connection.execute(HAS_UNTRACKED_OBJECTS).fetchone() == (True,):
+        if _has_untracked_objects(connection):
             raise MigrationError("database contains untracked objects before bootstrap")
         _execute_bootstrap(connection, contents.decode("utf-8"))
         connection.execute(

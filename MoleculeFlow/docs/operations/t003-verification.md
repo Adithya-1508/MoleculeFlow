@@ -193,3 +193,72 @@ and reproduction peaks were 44.16 MiB and 43.34 MiB. PostgreSQL was the only
 Compose service and remained below the 2 GiB service budget at this
 sampling resolution. The Windows drive had 169,134,469,120 bytes free
 at the start. [Remediation command transcript and samples](t003-remediation-output.txt)
+
+## Final bootstrap integrity remediation
+
+Follow-up review at `d98cf08479ca4785f3c530deb344ad98756747c1` identified
+two omissions in the initial empty-database guard, a user-created public
+collation and a three-byte large object.
+
+A live catalog probe on the pinned PostgreSQL 17.12 image identified 36
+OID-bearing database-local system catalogs. The probe found one
+`pg_depend` row for the collation and zero for the large object, a cast
+between pinned types, and a foreign-data wrapper. PostgreSQL omits
+dependencies on pinned objects. [PostgreSQL dependency catalog](https://www.postgresql.org/docs/17/catalog-pg-depend.html)
+
+In the RED run, the collation, three-byte large object and explicitly
+assigned large object at OID 42 each allowed migration 000 to commit.
+All three left metadata present and returned HTTP 200. The focused
+command exited 1 with three failures.
+
+The initial bootstrap guard now inventories the built-in, OID-bearing
+database-local catalog tables and checks their user-allocated rows.
+This covers namespace objects, relation-attached objects, routines and
+types, extension members, casts and operators, access methods, foreign
+data, text search, publications and default privileges. Rows in catalogs
+keyed by a parent object are represented by that parent's catalog entry.
+The guard separately checks large-object metadata at every OID and checks
+the shared subscription catalog for the target database. PostgreSQL
+assigns normal object OIDs from 16384 on this profile.
+[PostgreSQL catalog overview](https://www.postgresql.org/docs/17/catalogs-overview.html)
+[Initial catalog data](https://www.postgresql.org/docs/17/system-catalog-initial-data.html)
+[Large-object metadata](https://www.postgresql.org/docs/17/catalog-pg-largeobject-metadata.html)
+
+Temporary namespaces and the objects they own are excluded by following
+catalog dependencies from those namespaces. The traversal follows
+namespace membership and ownership of dependent objects. An ordinary
+reference to a temporary object does not make a persistent object
+temporary. The inventory and probes run after the exclusive migration
+advisory lock and before applying 000. The existing ledger path still
+validates migration reruns independently of database contents.
+
+Scope is the stock PostgreSQL 17.12 image and its initdb catalog
+baseline. Cluster-level state such as roles, tablespaces and replication
+slots, changes to preloaded objects or settings, and direct catalog
+edits or binary-upgrade OID assignment lie outside this object-presence
+check.
+
+### Final local acceptance
+
+The WSL2 suite passed **66 tests** in 74.52 seconds with zero failures,
+errors or skips. The collation and both large-object cases were rejected
+before creating metadata and returned HTTP 503. The same result held
+for the five previously covered categories, casts, foreign-data wrappers,
+access methods, publications, text search configurations, default
+privileges and database subscriptions. The stock database bootstrapped
+successfully. A live temporary table, identity sequence, defaults,
+constraints, index and view in another session survived bootstrap and
+readiness returned HTTP 200.
+
+The locked install, canonical contract validator, Ruff lint and format
+checks, and strict mypy exited zero. Migration 000 and `uv.lock` matched
+their previous SHA-256 hashes. Rollback, concurrent runners, checksum and
+credential regressions, and restart persistence passed in the full run.
+
+Restart persistence also passed in a second isolated Compose project.
+Both projects retained their named volumes. Docker stats sampled a
+**51.51 MiB** peak in the full run over 42 snapshots at observed intervals
+of 1.19–12.15 seconds. The reproduction peaked at 44.35 MiB over 17
+snapshots. Both were below the 2 GiB budget at the sampled resolution.
+The Windows drive had 173,985,124,352 bytes free before verification.
+[Commands, exit codes and resource samples](t003-bootstrap-integrity-output.txt)

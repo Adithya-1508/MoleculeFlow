@@ -31,11 +31,11 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
   - Acceptance: Given a PostgreSQL volume bootstrapped with migration 000, when Compose restarts PostgreSQL, then the migration record and test sentinel persist and readiness returns when every dependency is healthy.
   - Required test: TEST-M0-03. Verify missing, mismatched, partial, in-progress and unsupported migration states, and exercise rollback, repeated execution and concurrent runners.
   - Completion evidence: Retain Compose logs, readiness outcomes and timing, migration history/checksums, transaction race and rollback traces, and peak memory.
-  - Status: **TEST-M0-03 PASS** on Ubuntu WSL2. The implementation also passed GitHub Actions and awaits owner review. See the [T003 verification report](../../docs/operations/t003-verification.md).
+  - Status: **TEST-M0-03 PASS** on Ubuntu WSL2 and in the post-merge GitHub Actions run on `main`. PR #3 merged. See the [T003 verification report](../../docs/operations/t003-verification.md) and [M0 acceptance assessment](../../docs/operations/m0-acceptance.md).
 
 ## Final Phase: Polish and verification
 
-Run [quickstart](quickstart.md), update evidence references and record constitution gate review.
+- [x] Consolidate the [quickstart](quickstart.md) evidence, verify the accepted main baseline and record the constitution gate assessment. See the [M0 acceptance assessment](../../docs/operations/m0-acceptance.md).
 
 ## Dependencies & Execution Order
 

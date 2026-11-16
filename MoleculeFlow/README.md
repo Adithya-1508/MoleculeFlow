@@ -1,8 +1,8 @@
 # MoleculeFlow
 
-M0 foundation · T001 verified on Ubuntu 24.04 under WSL2.
+M0 foundation · v0.1.0 foundation release candidate.
 
-MoleculeFlow is designed to run durable scientific AI inference jobs on CPU and GPU workers. The first planned execution path uses a deterministic CPU mock and an auditable job lifecycle. Planned research will evaluate deadline-aware scheduling using empirical runtime and memory profiles. The design uses reproducibility manifests to trace results to their inputs and execution settings.
+M0 provides a locked CPU-only development environment, contract validation in CI, and a PostgreSQL foundation with transactional bootstrap and health endpoints. M1 plans durable job submission, reads and cancellation. Worker leases, mock execution, scientific inference and GPU scheduling belong to later milestones.
 
 - [Executive architecture and diagram](docs/architecture/system-plan.md)
 - [Engineering constitution](.specify/memory/constitution.md)
@@ -15,6 +15,8 @@ MoleculeFlow is designed to run durable scientific AI inference jobs on CPU and 
 - [Independent review](docs/architecture/review.md)
 - [Benchmark design](docs/performance/verification.md)
 - [Current implementation status](docs/operations/implementation-status.md)
+- [M0 acceptance assessment](docs/operations/m0-acceptance.md)
+- [v0.1.0 release notes](docs/operations/v0.1.0-release-notes.md)
 - [Reproducible CPU-only bootstrap](docs/operations/development.md#t001-cpu-only-bootstrap)
 
 ## Spec Kit workflow
@@ -25,6 +27,6 @@ The [source manifest](docs/architecture/spec-kit-source-manifest.json) pins upst
 
 MoleculeFlow uses the [Apache-2.0 license](../LICENSE). Vendored GitHub Spec Kit materials retain their [MIT license and attribution](docs/architecture/upstream/LICENSE).
 
-Begin at [M0](specs/001-foundation/spec.md), then use [M1](specs/002-job-lifecycle/spec.md) to prove durable submission before adding execution. Commands in milestone quickstarts describe planned verification after the corresponding tasks are implemented.
+Use the [M0 quickstart](specs/001-foundation/quickstart.md) to reproduce the foundation checks. The [M1 specification](specs/002-job-lifecycle/spec.md) describes the next planned milestone.
 
 The source design starts with a single CPU queue and a filesystem artifact backend. Use [environment profiles](docs/operations/development.md) to choose local, GPU, Kubernetes or production-reference validation. The [fault matrix](docs/reliability/fault-matrix.md) defines the expected observations that distinguish successful recovery from duplicate publication.

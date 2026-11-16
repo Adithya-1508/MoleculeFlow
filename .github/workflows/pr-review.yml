@@ -1,0 +1,100 @@
+name: AI Code Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  review:
+    name: Adversarial AI Review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    if: >-
+      (
+        github.event_name == 'pull_request' &&
+        github.event.sender.type != 'Bot' &&
+        !github.event.pull_request.draft &&
+        github.event.pull_request.state == 'open' &&
+        github.event.pull_request.head.repo.full_name == github.repository
+      ) || (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        github.event.sender.type != 'Bot' &&
+        github.event.comment.user.login == github.repository_owner &&
+        github.event.issue.state == 'open' &&
+        github.event.comment.body == '/review'
+      )
+    steps:
+      - name: Verify trusted PR metadata, draft state, and exact command
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.issue.pull_request.url }}
+          EXPECTED_REPO: ${{ github.repository }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          # Enforce exact case-sensitive command matching
+          if [ "${COMMENT_BODY}" != "/review" ]; then
+            echo "::error::Exact case-sensitive command '/review' required. Aborting review."
+            exit 1
+          fi
+
+          # Query GitHub API to fetch trusted PR details before privileged reviewer invocation
+          PR_JSON=$(gh api "${PR_URL}")
+          HEAD_REPO=$(echo "${PR_JSON}" | jq -r '.head.repo.full_name')
+          BASE_REPO=$(echo "${PR_JSON}" | jq -r '.base.repo.full_name')
+          PR_STATE=$(echo "${PR_JSON}" | jq -r '.state')
+          IS_DRAFT=$(echo "${PR_JSON}" | jq -r '.draft')
+
+          if [ "${PR_STATE}" != "open" ]; then
+            echo "::error::Pull request is not open (state: ${PR_STATE}). Aborting review."
+            exit 1
+          fi
+
+          if [ "${IS_DRAFT}" = "true" ]; then
+            echo "::error::Pull request is a draft. Secret-dependent review execution is prohibited on draft pull requests."
+            exit 1
+          fi
+
+          if [ "${HEAD_REPO}" != "${EXPECTED_REPO}" ] || [ "${HEAD_REPO}" != "${BASE_REPO}" ]; then
+            echo "::error::Fork-originated pull request detected (head: '${HEAD_REPO}', base: '${BASE_REPO}'). Secret-dependent review execution is strictly prohibited on forks."
+            exit 1
+          fi
+
+      - name: Preflight secret check
+        run: |
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::error::Missing GEMINI_API_KEY secret. Configure GEMINI_API_KEY under repository Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - name: Run PR-Agent Adversarial Reviewer
+        # PR-Agent release v0.50.0 (git commit e673a02076ce09a4726c3d0c3cc85780e59ca52b)
+        # Pinned by immutable multi-arch container digest per SECURITY.md#enhanced-security-with-docker-digest
+        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CONFIG.MODEL: "gemini/gemini-3.8-flash"
+          CONFIG.FALLBACK_MODELS: "[]"
+          CONFIG.GIT_PROVIDER: "github"
+          CONFIG.CONFIG_BRANCH: "main"
+          CONFIG.REPO_CONTEXT_FROM_DEFAULT_BRANCH: "true"
+          GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "false"
+          GITHUB_ACTION_CONFIG.AUTO_IMPROVE: "false"
+          GITHUB_ACTION_CONFIG.FAIL_ON_TOOL_ERRORS: "true"
+          PR_CODE_SUGGESTIONS.NUM_CODE_SUGGESTIONS_PER_CHUNK: "0"
+          CONFIG.ENABLE_AUTO_APPROVAL: "false"

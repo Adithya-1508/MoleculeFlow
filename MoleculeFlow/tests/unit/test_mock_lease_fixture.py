@@ -33,4 +33,6 @@ def test_mock_worker_lease_fixture_instantiation() -> None:
     fixture = MockWorkerLeaseFixture(lease_id="test-lease-01", fencing_token=1)
     assert fixture.lease_id == "test-lease-01"
     assert fixture.fencing_token == 1
+
+
 # additional commit to test synchronize suppression

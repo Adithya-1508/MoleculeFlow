@@ -126,3 +126,70 @@ all 17 PostgreSQL integration tests. The retained artifacts are
 `check-results` (14228283958) and `postgres-diagnostics` (14228254009).
 The PR records the workflow result for its final head. Owner approval
 is pending.
+
+## Independent review remediation
+
+The independent Codex review returned **REQUEST CHANGES** against PR #3
+head `3fd4a354c8c120be18b71b2a1f319badba033875`. Its three P2 findings
+were reproduced on real PostgreSQL before changing the implementation.
+
+- **A. Ledger rewrite rules.** `ON DELETE DO INSTEAD NOTHING` suppressed
+  deletion while readiness returned HTTP 200. Trigger, inactive policy and
+  forced row-security drift also returned 200. The shared migration and
+  readiness fingerprint now checks the actual `pg_rewrite`, `pg_trigger`
+  and `pg_policy` rows and both row-security flags. Both read paths retain
+  their advisory lock and ledger validation order.
+- **B. Untracked objects.** The old runner applied migration 000 after
+  creation of a table in `public`. The same defect reproduced with a
+  schema, routine, domain and extension. The runner now checks persistent
+  namespace, relation, routine, type and extension catalogs under the
+  exclusive advisory lock before applying 000. A rejected bootstrap
+  leaves the metadata schema absent. An already validated ledger still
+  allows the persistence sentinel and unchanged migration reruns.
+- **C. DSN diagnostics.** The old pool logged a malformed DSN containing
+  a synthetic credential. The application now checks DSN syntax with
+  `psycopg.conninfo.conninfo_to_dict` before constructing the pool. On
+  failure, process liveness remains available and readiness reports the
+  safe configuration category with HTTP 503. The regression captures
+  application and driver logs, exception diagnostics and the HTTP body.
+  It found the synthetic credential on the old code. The driver and pool
+  logging paths were inspected directly. Existing PostgreSQL diagnostics
+  remain enabled. [Psycopg conninfo documentation](https://www.psycopg.org/psycopg3/docs/api/conninfo.html)
+
+The pinned PostgreSQL 17.12 image had namespace OIDs 11, 99, 2200 and
+13219 for `pg_catalog`, `pg_toast`, `public` and `information_schema`.
+The stock `plpgsql` extension had OID 13569. The maximum baseline relation,
+routine and type OIDs were 13565, 13572 and 13567. The guard uses the
+documented normal allocation floor of 16384 and excludes PostgreSQL
+session-temporary namespaces. [PostgreSQL initial catalog data](https://www.postgresql.org/docs/17/system-catalog-initial-data.html)
+
+The focused RED run selected 11 cases and exited 1 with 10 failures.
+The outer deadline cleanup case passed with the original exception
+handling. The final regression expires the actual timeout after the
+shared advisory lock has been acquired. It verifies the 503 response,
+an idle backend, exclusive lock acquisition from another session,
+propagation of external cancellation, and subsequent successful readiness.
+
+### Remediated local acceptance
+
+The focused GREEN run passed all 11 cases in 13.52 seconds. The full M0
+run passed **55 tests** in 51.00 seconds with no failures, errors or
+skips. It included 11 settings, 16 contract and 28 PostgreSQL integration
+cases. Locked sync, canonical validation, Ruff lint and formatting, and
+strict mypy exited zero. The migration SQL and dependency lock hashes
+matched the original T003 artifacts.
+
+The full run still proved transaction rollback and observed runner PID
+510 blocked by PID 509. The runner applied 000 once, and repeat runs
+preserved its checksum and timestamp. Restart preserved the test sentinel
+and ledger with HTTP 200 after startup. A fresh isolated Compose project
+reproduced persistence. All verification containers were torn down and
+their named volumes retained.
+
+The WSL2 runs used PostgreSQL 17.12 on the original digest and Docker
+Engine 29.1.3. The full run recorded a **46.45 MiB** peak over 27 Docker
+stats samples at observed intervals of 1.11–3.15 seconds. The focused
+and reproduction peaks were 44.16 MiB and 43.34 MiB. PostgreSQL was the only
+Compose service and remained below the 2 GiB service budget at this
+sampling resolution. The Windows drive had 169,134,469,120 bytes free
+at the start. [Remediation command transcript and samples](t003-remediation-output.txt)

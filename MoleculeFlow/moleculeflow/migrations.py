@@ -11,13 +11,37 @@ MIGRATION_LOCK = 0x4D6F6C6563756C65
 BOOTSTRAP_PATH = Path(__file__).resolve().parents[1] / "migrations/000_bootstrap.sql"
 SUPPORTED = [(0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166")]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
+# PostgreSQL assigns OIDs below 16384 to the pinned image's initdb objects.
+HAS_UNTRACKED_OBJECTS = """
+    SELECT EXISTS (
+        SELECT 1 FROM pg_namespace n
+        WHERE n.nspname !~ '^pg_(toast_)?temp_[0-9]+$'
+        AND (
+            n.oid >= 16384
+            OR EXISTS (
+                SELECT 1 FROM pg_class WHERE relnamespace = n.oid AND oid >= 16384
+            )
+            OR EXISTS (
+                SELECT 1 FROM pg_proc WHERE pronamespace = n.oid AND oid >= 16384
+            )
+            OR EXISTS (
+                SELECT 1 FROM pg_type WHERE typnamespace = n.oid AND oid >= 16384
+            )
+        )
+        UNION ALL SELECT 1 FROM pg_extension WHERE oid >= 16384
+    )
+"""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
     ORDER BY version LIMIT 2
 """
 READ_STRUCTURE = """
-    SELECT c.relkind, c.relpersistence, c.relrowsecurity,
+    SELECT c.relkind, c.relpersistence,
+      c.relrowsecurity OR c.relforcerowsecurity
+        OR EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = c.oid),
+      EXISTS (SELECT 1 FROM pg_rewrite WHERE ev_class = c.oid),
+      EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = c.oid),
       EXISTS (SELECT 1 FROM pg_inherits WHERE c.oid IN (inhrelid, inhparent)),
       ARRAY(
         SELECT member.relname::text FROM pg_class member
@@ -42,6 +66,8 @@ READ_STRUCTURE = """
 EXPECTED_STRUCTURE = (
     "r",
     "p",
+    False,
+    False,
     False,
     False,
     ["schema_migrations", "schema_migrations_pkey"],
@@ -104,6 +130,8 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
             validate_structure(connection.execute(READ_STRUCTURE).fetchone())
             validate_history(connection.execute(READ_LEDGER).fetchall())
             return False
+        if connection.execute(HAS_UNTRACKED_OBJECTS).fetchone() == (True,):
+            raise MigrationError("database contains untracked objects before bootstrap")
         _execute_bootstrap(connection, contents.decode("utf-8"))
         connection.execute(
             "INSERT INTO moleculeflow_meta.schema_migrations (version, checksum_sha256)"

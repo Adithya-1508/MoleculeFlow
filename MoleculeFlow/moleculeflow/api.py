@@ -9,6 +9,7 @@ from uuid import uuid4
 import psycopg
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from psycopg.conninfo import conninfo_to_dict
 from psycopg_pool import AsyncConnectionPool, PoolTimeout, TooManyRequests
 
 from moleculeflow import migrations
@@ -23,20 +24,25 @@ def artifact_directory_available(path: Path) -> bool:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings if settings is not None else Settings.from_env()
-    pool = (
-        AsyncConnectionPool(
-            config.database_dsn.get_secret_value(),
-            kwargs={"connect_timeout": 3},
-            open=False,
-            min_size=0,
-            max_size=2,
-            max_waiting=4,
-            num_workers=1,
-            timeout=1,
-        )
-        if config.database_dsn is not None
-        else None
-    )
+    pool = None
+    configuration_error = "database configuration missing"
+    if config.database_dsn is not None:
+        dsn = config.database_dsn.get_secret_value()
+        try:
+            conninfo_to_dict(dsn)
+        except (psycopg.ProgrammingError, UnicodeError):
+            configuration_error = "database configuration invalid"
+        else:
+            pool = AsyncConnectionPool(
+                dsn,
+                kwargs={"connect_timeout": 3},
+                open=False,
+                min_size=0,
+                max_size=2,
+                max_waiting=4,
+                num_workers=1,
+                timeout=1,
+            )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -57,7 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             async with asyncio.timeout(2):
                 if pool is None:
-                    raise migrations.MigrationError("database configuration missing")
+                    raise migrations.MigrationError(configuration_error)
                 if config.artifact_root is not None and not await asyncio.to_thread(
                     artifact_directory_available, config.artifact_root
                 ):

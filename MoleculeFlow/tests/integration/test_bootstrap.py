@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 import subprocess
 from collections.abc import Iterator
@@ -6,16 +8,20 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
+from psycopg.abc import Params, QueryNoTemplate
 from psycopg.conninfo import make_conninfo
+from psycopg.pq import TransactionStatus
 from pydantic import SecretStr
 
-from moleculeflow import migrations
+from moleculeflow import api, migrations
 from moleculeflow.api import create_app
 from moleculeflow.settings import Settings
 
@@ -48,9 +54,9 @@ def ledger(dsn: str) -> list[tuple[object, ...]]:
         return connection.execute(f"SELECT * FROM {LEDGER} ORDER BY version").fetchall()
 
 
-def check_ready(client: TestClient, status: int, reason: str) -> None:
+def check_ready(client: TestClient, status: int, reason: str) -> httpx.Response:
     start = monotonic()
-    response = client.get("/readyz")
+    response: httpx.Response = client.get("/readyz")
     elapsed = monotonic() - start
     print(f"GET /readyz {reason}: {response.status_code} in {elapsed:.3f}s")
     assert elapsed < 5
@@ -58,15 +64,21 @@ def check_ready(client: TestClient, status: int, reason: str) -> None:
     if status == 200:
         assert response.json() == {"status": "ok", "api_version": "v1"}
     else:
-        body = response.json()
-        UUID(body.pop("request_id"))
-        assert body == {
-            "code": "STORAGE_UNAVAILABLE",
-            "message": "Required storage is unavailable.",
-            "retryable": True,
-            "details": [],
-        }
-        assert 1 <= int(response.headers["Retry-After"]) <= 60
+        assert_unavailable(response)
+    return response
+
+
+def assert_unavailable(response: httpx.Response) -> None:
+    assert response.status_code == 503
+    body = response.json()
+    UUID(body.pop("request_id"))
+    assert body == {
+        "code": "STORAGE_UNAVAILABLE",
+        "message": "Required storage is unavailable.",
+        "retryable": True,
+        "details": [],
+    }
+    assert 1 <= int(response.headers["Retry-After"]) <= 60
 
 
 def test_bootstrap(database: tuple[str, str]) -> None:
@@ -104,6 +116,20 @@ def test_bootstrap(database: tuple[str, str]) -> None:
             "CREATE TABLE moleculeflow_meta.orphan (id int)",
         ),
         ("missing row", True, f"DELETE FROM {LEDGER}"),
+        ("forced row security", True, f"ALTER TABLE {LEDGER} FORCE ROW LEVEL SECURITY"),
+        (
+            "ledger policy",
+            True,
+            f"CREATE POLICY ledger_policy ON {LEDGER} USING (true)",
+        ),
+        (
+            "ledger trigger",
+            True,
+            "CREATE FUNCTION public.suppress_ledger_delete() RETURNS trigger "
+            "LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$;"
+            f"CREATE TRIGGER suppress_delete BEFORE DELETE ON {LEDGER} "
+            "FOR EACH ROW EXECUTE FUNCTION public.suppress_ledger_delete()",
+        ),
         (
             "checksum mismatch",
             True,
@@ -158,6 +184,146 @@ def test_required_dependencies(database: tuple[str, str], tmp_path: Path) -> Non
     ) as client:
         assert client.get("/healthz").status_code == 200
         check_ready(client, 503, "unreachable database")
+
+
+def test_ledger_delete_rewrite_rule(database: tuple[str, str]) -> None:
+    admin, reader = database
+    assert migrate(admin)
+    with psycopg.connect(admin, connect_timeout=3) as connection:
+        connection.execute(
+            f"CREATE RULE suppress_delete AS ON DELETE TO {LEDGER} DO INSTEAD NOTHING"
+        )
+        assert connection.execute(f"DELETE FROM {LEDGER}").rowcount == 0
+    with TestClient(create_app(Settings(database_dsn=SecretStr(reader)))) as client:
+        check_ready(client, 503, "ledger DELETE rewrite rule")
+    with pytest.raises(migrations.MigrationError, match="schema mismatch"):
+        migrate(admin)
+    assert len(ledger(reader)) == 1
+
+
+@pytest.mark.parametrize(
+    ("kind", "statement"),
+    [
+        ("table", "CREATE TABLE public.orphaned_migration_object (id int)"),
+        ("schema", "CREATE SCHEMA orphaned_migration_objects"),
+        (
+            "routine",
+            "CREATE FUNCTION public.orphan() RETURNS int LANGUAGE SQL AS 'SELECT 1'",
+        ),
+        ("type", "CREATE DOMAIN public.orphan AS int"),
+        ("extension", "CREATE EXTENSION hstore"),
+    ],
+)
+def test_refuses_untracked_objects(
+    database: tuple[str, str], kind: str, statement: str
+) -> None:
+    admin, _ = database
+    with psycopg.connect(admin, autocommit=True, connect_timeout=3) as connection:
+        connection.execute(statement)
+        with pytest.raises(migrations.MigrationError, match="untracked"):
+            migrations.migrate(connection)
+        assert connection.execute(
+            "SELECT to_regnamespace('moleculeflow_meta')"
+        ).fetchone() == (None,)
+    print(f"bootstrap refused untracked {kind}; metadata remains absent")
+
+
+def test_malformed_dsn_does_not_leak(caplog: pytest.LogCaptureFixture) -> None:
+    secret = f"synthetic-{uuid4().hex}"
+    dsn = f"postgresql:/readiness_user:{secret}@localhost/db"
+    with caplog.at_level(logging.DEBUG):
+        with TestClient(create_app(Settings(database_dsn=SecretStr(dsn)))) as client:
+            assert client.get("/healthz").json() == {
+                "status": "ok",
+                "api_version": "v1",
+            }
+            response = check_ready(client, 503, "invalid connection configuration")
+    exposed = (
+        caplog.text
+        + response.text
+        + "".join(record.exc_text or "" for record in caplog.records)
+    )
+    assert secret not in exposed, "synthetic credential escaped into diagnostics"
+    assert dsn not in exposed, "malformed DSN escaped into diagnostics"
+    assert "database configuration invalid" in caplog.text
+    assert not any(record.exc_info for record in caplog.records)
+    assert not any(record.name.startswith("psycopg") for record in caplog.records)
+
+
+def test_readiness_deadline_releases_transaction_and_connection(
+    database: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin, reader = database
+    assert migrate(admin)
+    app = create_app(Settings(database_dsn=SecretStr(reader)))
+    execute = psycopg.AsyncConnection.execute
+    deadlines: list[asyncio.Timeout] = []
+    interrupted: list[int] = []
+    waiting_for_cancel = asyncio.Event()
+
+    def deadline(seconds: float) -> asyncio.Timeout:
+        assert seconds == 2
+        scope = asyncio.timeout(seconds)
+        deadlines.append(scope)
+        return scope
+
+    async def interrupt_after_shared_lock(
+        connection: psycopg.AsyncConnection[tuple[object, ...]],
+        query: QueryNoTemplate,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> psycopg.AsyncCursor[tuple[object, ...]]:
+        cursor = await execute(
+            connection, query, params, prepare=prepare, binary=binary
+        )
+        if query == migrations.READ_STRUCTURE and len(interrupted) < 2:
+            assert connection.info.transaction_status == TransactionStatus.INTRANS
+            interrupted.append(connection.info.backend_pid)
+            if len(interrupted) == 1:
+                deadlines[-1].reschedule(asyncio.get_running_loop().time())
+            else:
+                waiting_for_cancel.set()
+            await asyncio.Event().wait()
+        return cursor
+
+    def assert_cleanup(pid: int) -> None:
+        with psycopg.connect(admin, connect_timeout=3) as connection:
+            assert connection.execute(
+                "SELECT state, xact_start FROM pg_stat_activity WHERE pid = %s", (pid,)
+            ).fetchone() == ("idle", None)
+            assert connection.execute(
+                "SELECT pg_try_advisory_xact_lock(%s)", (migrations.MIGRATION_LOCK,)
+            ).fetchone() == (True,)
+
+    async def run() -> None:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                assert_unavailable(await client.get("/readyz"))
+                assert deadlines[-1].expired()
+                assert_cleanup(interrupted[0])
+                print(
+                    "readiness timeout: HTTP 503, idle backend, exclusive lock acquired"
+                )
+                request = asyncio.create_task(client.get("/readyz"))
+                await asyncio.wait_for(waiting_for_cancel.wait(), timeout=1)
+                request.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await request
+                assert not deadlines[-1].expired()
+                assert_cleanup(interrupted[1])
+                assert (await client.get("/readyz")).status_code == 200
+                print(
+                    "external cancellation propagated; next readiness returned HTTP 200"
+                )
+
+    monkeypatch.setattr(api, "asyncio", SimpleNamespace(timeout=deadline))
+    monkeypatch.setattr(psycopg.AsyncConnection, "execute", interrupt_after_shared_lock)
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize(
@@ -318,6 +484,8 @@ def test_restart_persistence() -> None:
         assert connection.execute("SELECT id FROM public.t003_sentinel").fetchone() == (
             sentinel,
         )
+    assert not migrate(admin)
+    assert ledger(reader) == prior
     with TestClient(create_app(Settings(database_dsn=SecretStr(reader)))) as client:
         check_ready(client, 200, "bootstrapped after restart")
     print(f"after Compose restart: ledger={prior}, sentinel={sentinel}")

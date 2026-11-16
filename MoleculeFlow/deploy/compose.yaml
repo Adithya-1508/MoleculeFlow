@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:17.12-bookworm@sha256:99d1a998c76487d3abb48b141505bda5dcf8089c0c4cd7be40f75de314fa32f0
+    platform: linux/amd64
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 64
+    shm_size: 128m
+    environment:
+      POSTGRES_DB: moleculeflow
+      POSTGRES_USER: moleculeflow_owner
+      POSTGRES_PASSWORD: ${MOLECULEFLOW_DB_PASSWORD:?Set MOLECULEFLOW_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      MOLECULEFLOW_READINESS_PASSWORD: ${MOLECULEFLOW_READINESS_PASSWORD:?Set MOLECULEFLOW_READINESS_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - max_connections=20
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - max_worker_processes=4
+    ports:
+      - "127.0.0.1:${MOLECULEFLOW_DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-readiness.sh:/docker-entrypoint-initdb.d/01-readiness.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres_data:

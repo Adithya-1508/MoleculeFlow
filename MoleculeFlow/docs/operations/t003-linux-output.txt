@@ -1,0 +1,468 @@
+T003 locked WSL2 command output, 2026-11-16
+Working-tree source based on 8027227b432236ac9ff9c6c5e07e104310b4059f.
+Local checkout and temporary interpreter paths are abbreviated.
+Ubuntu 24.04.5 LTS on WSL2, Linux amd64.
+Docker Desktop version 4.55.0.213807.
+Observed .wslconfig: memory=3GB, processors=2, swap=2GB.
+
+Windows physical host before the final run
+
+Caption                : Microsoft Windows 11 Home Single Language
+Version                : 10.0.26300
+TotalVisibleMemorySize : 8221704
+FreePhysicalMemory     : 873396
+
+
+
+DeviceID  : C:
+FreeSpace : 170370609152
+
+
+Final WSL2 commands and recorded exits
+$ uv --version
+uv 0.11.17 (x86_64-unknown-linux-gnu)
+exit 0
+$ <uv-managed-CPython>/bin/python3.12 --version
+Python 3.12.13
+exit 0
+$ sha256sum uv.lock migrations/000_bootstrap.sql
+871e5ec0da2bfe4360cfdc0a67c9362146db3c0baf2790fd3d4d47858252a7f0  uv.lock
+9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166  migrations/000_bootstrap.sql
+exit 0
+$ uv sync --locked --all-groups --no-python-downloads --python <uv-managed-CPython>/bin/python3.12
+Using CPython 3.12.13 interpreter at: <uv-managed-CPython>/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 53 packages in 24ms
+Installed 50 packages in 483ms
+ + annotated-doc==0.0.6
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + certifi==2026.10.23
+ + click==8.5.1
+ + fastapi==0.163.1
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpx==0.28.1
+ + idna==3.20
+ + iniconfig==2.3.1
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + lazy-object-proxy==1.13.0
+ + librt==0.16.0
+ + markdown-it-py==4.3.0
+ + mdurl==0.1.2
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + openapi-schema-validator==0.9.0
+ + openapi-spec-validator==0.9.0
+ + opentelemetry-api==1.45.2
+ + packaging==26.3
+ + pathable==0.6.0
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + psycopg==3.3.9
+ + psycopg-binary==3.3.9
+ + psycopg-pool==3.3.3
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rfc3339-validator==0.1.4
+ + rpds-py==2026.9.1
+ + ruff==0.15.12
+ + six==1.17.0
+ + starlette==1.10.0
+ + types-jsonschema==4.26.0.20261006
+ + types-pyyaml==6.0.12.20261113
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uvicorn==0.54.0
+exit 0
+$ uv run --no-sync pytest -q tests/unit
+...........                                                              [100%]
+11 passed in 0.93s
+exit 0
+$ uv --version
+uv 0.11.17 (x86_64-unknown-linux-gnu)
+exit 0
+$ <uv-managed-CPython>/bin/python3.12 --version
+Python 3.12.13
+exit 0
+$ sha256sum uv.lock migrations/000_bootstrap.sql
+871e5ec0da2bfe4360cfdc0a67c9362146db3c0baf2790fd3d4d47858252a7f0  uv.lock
+9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166  migrations/000_bootstrap.sql
+exit 0
+$ uv sync --locked --all-groups --no-python-downloads --python <uv-managed-CPython>/bin/python3.12
+Using CPython 3.12.13 interpreter at: <uv-managed-CPython>/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 53 packages in 3ms
+Installed 50 packages in 181ms
+ + annotated-doc==0.0.6
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + certifi==2026.10.23
+ + click==8.5.1
+ + fastapi==0.163.1
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpx==0.28.1
+ + idna==3.20
+ + iniconfig==2.3.1
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + lazy-object-proxy==1.13.0
+ + librt==0.16.0
+ + markdown-it-py==4.3.0
+ + mdurl==0.1.2
+ + mypy==2.0.0
+ + mypy-extensions==1.2.0
+ + openapi-schema-validator==0.9.0
+ + openapi-spec-validator==0.9.0
+ + opentelemetry-api==1.45.2
+ + packaging==26.3
+ + pathable==0.6.0
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + psycopg==3.3.9
+ + psycopg-binary==3.3.9
+ + psycopg-pool==3.3.3
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pytest==9.0.3
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rfc3339-validator==0.1.4
+ + rpds-py==2026.9.1
+ + ruff==0.15.12
+ + six==1.17.0
+ + starlette==1.10.0
+ + types-jsonschema==4.26.0.20261006
+ + types-pyyaml==6.0.12.20261113
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uvicorn==0.54.0
+exit 0
+$ uv run --no-sync pytest -q tests/unit
+...........                                                              [100%]
+11 passed in 1.03s
+exit 0
+$ cmp <workspace>/MoleculeFlow/.tmp/t003-final/first-dependencies.txt <workspace>/MoleculeFlow/.tmp/t003-final/second-dependencies.txt
+exit 0
+$ /usr/bin/python3 --version
+Python 3.12.3
+exit 0
+$ uv sync --locked --all-groups --no-python-downloads --python /usr/bin/python3
+Using CPython 3.12.3 interpreter at: /usr/bin/python3
+error: The requested interpreter resolved to Python 3.12.3, which is incompatible with the project's Python requirement: `==3.12.13` (from `project.requires-python`)
+exit 2
+$ uv sync --locked --all-groups --no-python-downloads --python <clean-copy-root>/second/MoleculeFlow/.venv/bin/python3
+error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+exit 2
+$ bash -n scripts/verify_postgres.sh deploy/init-readiness.sh
+exit 0
+$ uv run --no-sync python scripts/validate_contracts.py
+Passed planning contracts, local links, traceability and upstream integrity.
+exit 0
+$ uv run --no-sync ruff check .
+All checks passed!
+exit 0
+$ uv run --no-sync ruff format --check moleculeflow scripts tests
+8 files already formatted
+exit 0
+$ uv run --no-sync mypy
+Success: no issues found in 7 source files
+exit 0
+$ bash scripts/verify_postgres.sh -m m0
+Docker engine 29.1.3 on linux/amd64
+Docker Compose version v2.40.3-desktop.1
+docker CPUs=2 memory_bytes=3051094016 cgroup=2
+               total        used        free      shared  buff/cache   available
+Mem:            2909         656          60           5        2285        2253
+Swap:           2048           2        2045
+ Network moleculeflow-t003-1794834446-715_default  Creating
+ Network moleculeflow-t003-1794834446-715_default  Created
+ Volume moleculeflow-t003-1794834446-715_postgres_data  Creating
+ Volume moleculeflow-t003-1794834446-715_postgres_data  Created
+ Container moleculeflow-t003-1794834446-715-postgres-1  Creating
+ Container moleculeflow-t003-1794834446-715-postgres-1  Created
+cpus=1000000000 memory=536870912 pids=64
+ Container moleculeflow-t003-1794834446-715-postgres-1  Starting
+ Container moleculeflow-t003-1794834446-715-postgres-1  Started
+ Container moleculeflow-t003-1794834446-715-postgres-1  Waiting
+ Container moleculeflow-t003-1794834446-715-postgres-1  Healthy
+linux/amd64 ["postgres@sha256:99d1a998c76487d3abb48b141505bda5dcf8089c0c4cd7be40f75de314fa32f0"]
+         server_version
+---------------------------------
+ 17.12 (Debian 17.12-1.pgdg12+1)
+(1 row)
+
+ max_connections
+-----------------
+ 20
+(1 row)
+
+ shared_buffers
+----------------
+ 64MB
+(1 row)
+
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <clean-copy-root>/first/MoleculeFlow
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0
+collected 44 items
+
+tests/contract/test_planning.py Passed planning contracts, local links, traceability and upstream integrity.
+.............Passed planning contracts, local links, traceability and upstream integrity.
+...
+tests/integration/test_bootstrap.py GET /readyz absent ledger with connectivity: 503 in 0.039s
+GET /readyz exact ledger: 200 in 0.025s
+exact persisted migration after two reruns: [(0, '9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166', datetime.datetime(2026, 11, 16, 13, 8, 39, 396558, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')))]
+.GET /readyz orphan metadata schema: 503 in 0.038s
+.GET /readyz orphan metadata relation: 503 in 0.023s
+.GET /readyz missing row: 503 in 0.045s
+.GET /readyz checksum mismatch: 503 in 0.031s
+.GET /readyz schema mismatch: 503 in 0.024s
+.GET /readyz unvalidated constraint: 503 in 0.035s
+.GET /readyz newer only: 503 in 0.037s
+.GET /readyz additional version: 503 in 0.025s
+.GET /readyz partial ledger: 503 in 0.153s
+.GET /readyz missing configured artifact directory: 503 in 0.015s
+GET /readyz healthy configured artifact directory: 200 in 0.057s
+GET /readyz unreachable database: 503 in 1.031s
+.GET /readyz before lock: 200 in 0.076s
+GET /readyz exclusive advisory lock: 503 in 0.011s
+GET /readyz after lock release: 200 in 0.043s
+.GET /readyz before lock: 200 in 0.051s
+GET /readyz exclusive table lock: 503 in 0.261s
+GET /readyz after lock release: 200 in 0.014s
+.GET /readyz after rejecting altered SQL: 503 in 0.032s
+.bootstrap DDL visible inside the transaction before injected failure
+independent connection confirmed the schema and ledger rolled back
+.observed runner 541 blocked by [540]
+GET /readyz advisory lock held with uncommitted DDL: 503 in 0.030s
+first applied, second already applied, persisted ledger: [(0, '9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166', datetime.datetime(2026, 11, 16, 13, 8, 48, 972467, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')))]
+. Container moleculeflow-t003-1794834446-715-postgres-1  Restarting
+ Container moleculeflow-t003-1794834446-715-postgres-1  Started
+ Container moleculeflow-t003-1794834446-715-postgres-1  Running
+ Container moleculeflow-t003-1794834446-715-postgres-1  Waiting
+ Container moleculeflow-t003-1794834446-715-postgres-1  Healthy
+GET /readyz unbootstrapped before restart test: 503 in 0.211s
+GET /readyz bootstrapped before restart: 200 in 0.017s
+GET /readyz bootstrapped after restart: 200 in 0.029s
+after Compose restart: ledger=[(0, '9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166', datetime.datetime(2026, 11, 16, 13, 8, 50, 582707, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')))], sentinel=509bd848-a945-44ca-bb4b-c05dbd88ea14
+.
+tests/unit/test_settings.py ...........
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  <clean-copy-root>/first/MoleculeFlow/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <clean-copy-root>/first/MoleculeFlow/.tmp/check-results.xml -
+======================== 44 passed, 1 warning in 54.40s ========================
+ Container moleculeflow-t003-1794834446-715-postgres-1  Stopping
+ Container moleculeflow-t003-1794834446-715-postgres-1  Stopped
+ Container moleculeflow-t003-1794834446-715-postgres-1  Removing
+ Container moleculeflow-t003-1794834446-715-postgres-1  Removed
+ Network moleculeflow-t003-1794834446-715_default  Removing
+ Network moleculeflow-t003-1794834446-715_default  Removed
+retained volume moleculeflow-t003-1794834446-715_postgres_data
+               total        used        free      shared  buff/cache   available
+Mem:            2909         673         196           5        2133        2236
+Swap:           2048           3        2044
+Compose evidence .tmp/moleculeflow-t003-1794834446-715 (test exit 0, down exit 0, volume check exit 0)
+exit 0
+$ bash scripts/verify_postgres.sh tests/integration/test_bootstrap.py -k restart_persistence
+Docker engine 29.1.3 on linux/amd64
+Docker Compose version v2.40.3-desktop.1
+docker CPUs=2 memory_bytes=3051094016 cgroup=2
+               total        used        free      shared  buff/cache   available
+Mem:            2909         670          36           4        2295        2238
+Swap:           2048           5        2042
+ Network moleculeflow-t003-1794834536-1512_default  Creating
+ Network moleculeflow-t003-1794834536-1512_default  Created
+ Volume moleculeflow-t003-1794834536-1512_postgres_data  Creating
+ Volume moleculeflow-t003-1794834536-1512_postgres_data  Created
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Creating
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Created
+cpus=1000000000 memory=536870912 pids=64
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Starting
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Started
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Waiting
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Healthy
+linux/amd64 ["postgres@sha256:99d1a998c76487d3abb48b141505bda5dcf8089c0c4cd7be40f75de314fa32f0"]
+         server_version
+---------------------------------
+ 17.12 (Debian 17.12-1.pgdg12+1)
+(1 row)
+
+ max_connections
+-----------------
+ 20
+(1 row)
+
+ shared_buffers
+----------------
+ 64MB
+(1 row)
+
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.0.3, pluggy-1.7.0
+rootdir: <clean-copy-root>/first/MoleculeFlow
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collected 17 items / 16 deselected / 1 selected
+
+tests/integration/test_bootstrap.py  Container moleculeflow-t003-1794834536-1512-postgres-1  Restarting
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Started
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Running
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Waiting
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Healthy
+GET /readyz unbootstrapped before restart test: 503 in 0.119s
+GET /readyz bootstrapped before restart: 200 in 0.057s
+GET /readyz bootstrapped after restart: 200 in 0.102s
+after Compose restart: ledger=[(0, '9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166', datetime.datetime(2026, 11, 16, 13, 9, 36, 648285, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')))], sentinel=cb5a665d-f4b3-434d-9afc-1165a7dc92f3
+.
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  <clean-copy-root>/first/MoleculeFlow/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <clean-copy-root>/first/MoleculeFlow/.tmp/check-results.xml -
+================= 1 passed, 16 deselected, 1 warning in 8.08s ==================
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Stopping
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Stopped
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Removing
+ Container moleculeflow-t003-1794834536-1512-postgres-1  Removed
+ Network moleculeflow-t003-1794834536-1512_default  Removing
+ Network moleculeflow-t003-1794834536-1512_default  Removed
+retained volume moleculeflow-t003-1794834536-1512_postgres_data
+               total        used        free      shared  buff/cache   available
+Mem:            2909         679         130           4        2192        2230
+Swap:           2048           6        2041
+Compose evidence .tmp/moleculeflow-t003-1794834536-1512 (test exit 0, down exit 0, volume check exit 0)
+exit 0
+$ docker ps
+CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
+exit 0
+2026-11-16T13:09:44Z
+
+Windows physical host after the final run
+
+TotalVisibleMemorySize : 8221704
+FreePhysicalMemory     : 525564
+
+
+Final free physical bytes: 170023346176
+
+Identical installed-version inventory
+annotated-doc==0.0.6
+annotated-types==0.8.0
+anyio==4.16.0
+ast-serialize==0.13.1
+attrs==26.1.0
+certifi==2026.10.23
+click==8.5.1
+fastapi==0.163.1
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.20
+iniconfig==2.3.1
+jsonschema-path==0.5.0
+jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
+lazy-object-proxy==1.13.0
+librt==0.16.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+mypy-extensions==1.2.0
+mypy==2.0.0
+openapi-schema-validator==0.9.0
+openapi-spec-validator==0.9.0
+opentelemetry-api==1.45.2
+packaging==26.3
+pathable==0.6.0
+pathspec==1.1.1
+pluggy==1.7.0
+psycopg-binary==3.3.9
+psycopg-pool==3.3.3
+psycopg==3.3.9
+pydantic-core==2.50.4
+pydantic-settings==2.16.3
+pydantic==2.14.3
+pygments==2.21.0
+pytest==9.0.3
+python-dotenv==1.2.4
+pyyaml==6.0.3
+referencing==0.37.0
+rfc3339-validator==0.1.4
+rpds-py==2026.9.1
+ruff==0.15.12
+six==1.17.0
+starlette==1.10.0
+types-jsonschema==4.26.0.20261006
+types-pyyaml==6.0.12.20261113
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.54.0
+
+Live loopback Uvicorn and migration CLI smoke
+ Network moleculeflow-t003-http-1794825760-3832_default  Creating
+ Network moleculeflow-t003-http-1794825760-3832_default  Created
+ Volume moleculeflow-t003-http-1794825760-3832_postgres_data  Creating
+ Volume moleculeflow-t003-http-1794825760-3832_postgres_data  Created
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Creating
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Created
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Starting
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Started
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Waiting
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Healthy
+ ?column?
+----------
+        1
+(1 row)
+
+GET /healthz 200 0.187703
+{"status":"ok","api_version":"v1"}
+GET /readyz 503 0.215516
+{"code":"STORAGE_UNAVAILABLE","message":"Required storage is unavailable.","request_id":"1a90865d-a1ca-4078-8bb5-1b165da32a83","retryable":true,"details":[]}
+Migration 000 applied.
+Migration 000 already applied.
+Migration 000 already applied.
+GET /readyz 200 0.020115
+{"status":"ok","api_version":"v1"}
+<string>:1: DeprecationWarning: Implicit None on return values is deprecated and will raise KeyErrors.
+fastapi 0.163.1 MIT
+uvicorn 0.54.0 BSD-3-Clause
+psycopg 3.3.9 LGPL-3.0-only
+psycopg-binary 3.3.9 LGPL-3.0-only
+psycopg-pool 3.3.3 LGPL-3.0-only
+httpx 0.28.1 BSD-3-Clause
+Bundled libpq: 180006
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Stopping
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Stopped
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Removing
+ Container moleculeflow-t003-http-1794825760-3832-postgres-1  Removed
+ Network moleculeflow-t003-http-1794825760-3832_default  Removing
+ Network moleculeflow-t003-http-1794825760-3832_default  Removed
+retained volume moleculeflow-t003-http-1794825760-3832_postgres_data

@@ -24,13 +24,14 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
   - Acceptance: Given an invalid reference or example, when the planning validation runs, then CI fails with the file and error.
   - Required test: TEST-M0-02. Resolve every local reference and validate examples with format checking.
   - Completion evidence: Retain CI report and one intentional-negative result.
-  - Status: **TEST-M0-02 PASS** locally and in GitHub Actions. Owner merge approval is pending. See the [T002 report](../../docs/operations/t002-verification.md).
+  - Status: **TEST-M0-02 PASS** locally and in GitHub Actions. Owner accepted T002 and PR #1 merged. See the [T002 report](../../docs/operations/t002-verification.md).
 ## Phase 5: User Story 3
 
 - [ ] T003 [US3] Prove the local storage profile in deploy/compose.yaml, tests/integration/test_bootstrap.py. Prerequisites: A01 and T002. Set a named volume and bounded connections/processes. Implement metadata-only migrations/000_bootstrap.sql, the locked runner and migration-aware readiness per [the data model](data-model.md#migration-and-readiness).
   - Acceptance: Given a PostgreSQL volume bootstrapped with migration 000, when Compose restarts PostgreSQL, then the migration record and test sentinel persist and readiness returns when every dependency is healthy.
   - Required test: TEST-M0-03. Verify missing, mismatched, partial, in-progress and unsupported migration states, and exercise rollback, repeated execution and concurrent runners.
   - Completion evidence: Retain Compose logs, readiness outcomes and timing, migration history/checksums, transaction race and rollback traces, and peak memory.
+  - Evidence: [T003 verification report](../../docs/operations/t003-verification.md).
 
 ## Final Phase: Polish and verification
 

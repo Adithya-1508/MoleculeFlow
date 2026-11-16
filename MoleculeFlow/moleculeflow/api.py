@@ -1,0 +1,105 @@
+import asyncio
+import logging
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from psycopg_pool import AsyncConnectionPool, PoolTimeout, TooManyRequests
+
+from moleculeflow import migrations
+from moleculeflow.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+
+def artifact_directory_available(path: Path) -> bool:
+    return path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings if settings is not None else Settings.from_env()
+    pool = (
+        AsyncConnectionPool(
+            config.database_dsn.get_secret_value(),
+            kwargs={"connect_timeout": 3},
+            open=False,
+            min_size=0,
+            max_size=2,
+            max_waiting=4,
+            num_workers=1,
+            timeout=1,
+        )
+        if config.database_dsn is not None
+        else None
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if pool is None:
+            yield
+        else:
+            async with pool:
+                yield
+
+    app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
+
+    @app.get("/healthz", operation_id="health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "api_version": "v1"}
+
+    @app.get("/readyz", operation_id="ready", response_model=None)
+    async def ready() -> JSONResponse | dict[str, str]:
+        try:
+            async with asyncio.timeout(2):
+                if pool is None:
+                    raise migrations.MigrationError("database configuration missing")
+                if config.artifact_root is not None and not await asyncio.to_thread(
+                    artifact_directory_available, config.artifact_root
+                ):
+                    raise migrations.MigrationError(
+                        "configured artifact directory unavailable"
+                    )
+                async with pool.connection() as connection, connection.transaction():
+                    await connection.execute(
+                        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY"
+                    )
+                    await connection.execute("SET LOCAL search_path = pg_catalog")
+                    await connection.execute("SET LOCAL lock_timeout = '250ms'")
+                    await connection.execute("SET LOCAL statement_timeout = '750ms'")
+                    lock = await connection.execute(
+                        "SELECT pg_try_advisory_xact_lock_shared(%s)",
+                        (migrations.MIGRATION_LOCK,),
+                    )
+                    if await lock.fetchone() != (True,):
+                        raise migrations.MigrationError("migration in progress")
+                    structure = await connection.execute(migrations.READ_STRUCTURE)
+                    migrations.validate_structure(await structure.fetchone())
+                    await connection.execute(migrations.LOCK_LEDGER)
+                    structure = await connection.execute(migrations.READ_STRUCTURE)
+                    migrations.validate_structure(await structure.fetchone())
+                    history = await connection.execute(migrations.READ_LEDGER)
+                    migrations.validate_history(await history.fetchall())
+        except migrations.MigrationError as error:
+            logger.info("Readiness rejected: %s", error)
+        except (OSError, PoolTimeout, TooManyRequests, psycopg.Error) as error:
+            logger.info("Readiness dependency check failed: %s", type(error).__name__)
+        else:
+            return await health()
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": "1"},
+            content={
+                "code": "STORAGE_UNAVAILABLE",
+                "message": "Required storage is unavailable.",
+                "request_id": str(uuid4()),
+                "retryable": True,
+                "details": [],
+            },
+        )
+
+    return app

@@ -94,6 +94,10 @@ semantics. [JSON Schema Core](https://json-schema.org/draft/2020-12/json-schema-
 
 ## GitHub Actions
 
+Subsequent disposition on 2026-11-16. The owner accepted T002 and PR #1
+merged. PR #2 merged the CI trigger correction. Post-merge CI succeeded
+at `8027227`. [Main workflow run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/43732586798)
+
 [PR #1](https://github.com/Adithya-1508/MoleculeFlow/pull/1) targets `main`
 from `feat/t002-contract-validation`. The **MoleculeFlow checks** workflow
 passed on both the [branch push](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/43721751036)

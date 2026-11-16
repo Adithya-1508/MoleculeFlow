@@ -33,12 +33,12 @@ Force failure between bootstrap DDL and ledger insertion. Verify both roll back 
 
 Evidence: Retain Compose logs, readiness outcomes and timing, migration history/checksums, transaction race and rollback traces, and peak memory.
 
-## Bootstrap sequence to implement
+## Bootstrap sequence
 
 1. Install Python 3.12 and uv on Linux or WSL2 and verify Docker's Linux engine.
 2. Run `uv sync --locked --all-groups` and `uv run ruff check .`. Run schema checks using the locked development dependencies.
-3. Run `docker compose -f deploy/compose.yaml up -d postgres` and wait for its configured health check. Confirm connectivity without migration readiness, then run the bootstrap migration runner.
-4. Run `uv run pytest -m m0`. Record Python, uv, Docker and image versions and sampled peak combined service memory across startup and tests. Record synchronized service-memory samples using docker stats, the sample interval, the host observations, the WSL2 cap and starting free disk. Evaluate the [approved resource budget](../../docs/operations/development.md).
-5. Restart PostgreSQL and verify the ledger and the test-only sentinel. Recheck readiness. Tear down containers without removing the named volume. Confirm setup can repeat against a new isolated project name.
+3. Follow the [T003 development instructions](../../docs/operations/development.md#t003-postgresql-foundation) to check PostgreSQL connectivity and HTTP readiness before and after migration 000.
+4. Run `bash scripts/verify_postgres.sh -m m0`. This starts PostgreSQL in an isolated Compose project, waits for health and runs the M0 suite with `uv run --no-sync pytest -m m0`. The persistence test restarts PostgreSQL and verifies the ledger, test-only sentinel and readiness. The harness removes the containers and retains the named volume.
+5. Run `bash scripts/verify_postgres.sh tests/integration/test_bootstrap.py -k restart_persistence` to reproduce the persistence journey in a fresh isolated project. Retain Python, uv, Docker and image versions, synchronized Docker service-memory samples across startup and tests, the sampling interval, WSL2 cap, physical free disk and host observations. Evaluate the [approved resource budget](../../docs/operations/development.md).
 
 Document CPU architecture and supported image platform. Collect Windows/WSL2 evidence for the 8 GB budget and Linux CI evidence independently.

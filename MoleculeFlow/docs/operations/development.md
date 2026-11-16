@@ -37,7 +37,7 @@ After a successful sync, run these checks in either shell.
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check moleculeflow scripts tests
 uv run --no-sync mypy
-uv run --no-sync pytest -m m0
+uv run --no-sync pytest -m m0 tests/unit
 uv pip list --format freeze
 ```
 
@@ -59,8 +59,8 @@ overrides, read when the application loads settings.
 | `MOLECULEFLOW_OPERATION_TIMEOUT_SECONDS` | `30` | Integer 1–300 |
 
 These bounds validate configuration inputs. The foundation runs lint, type
-checks and unit tests without starting services. Service-memory measurements
-belong to the later Compose verification.
+checks and unit tests without starting services. Use the T003 Compose
+verification below for the full M0 suite and PostgreSQL service measurements.
 
 ## T002 planning checks
 
@@ -68,7 +68,7 @@ From `MoleculeFlow/`, run these commands after the locked bootstrap.
 
 ```sh
 uv run --no-sync python scripts/validate_contracts.py
-uv run --no-sync pytest -ra --junitxml=.tmp/check-results.xml
+uv run --no-sync pytest -ra tests/contract --junitxml=.tmp/check-results.xml
 ```
 
 The validator checks OpenAPI 3.1, Draft 2020-12 schemas, contract examples
@@ -77,6 +77,78 @@ traceability, and pinned Spec Kit hashes. Resolution uses repository files
 and registered schemas. A violation exits 1 and reports the artifact, rule,
 and location on stderr. The optional positional argument points to a
 disposable copy of the nested project with its workspace files alongside it.
+
+## T003 PostgreSQL foundation
+
+Use Ubuntu WSL2 for Windows acceptance. From `MoleculeFlow/`, verify the
+Docker Linux engine, two CPUs, the 3 GiB WSL cap and at least 10 GiB of free
+space on the physical Windows volume. Install the locked Python environment
+with the T001 commands above. The pinned Compose image targets Linux amd64.
+
+For a persistent local development database, create a private `.env` from
+`.env.example` and fill both password fields with independent random hex
+strings (for example, generate each with `openssl rand -hex 24`). Reuse the
+same credentials with the same volume. Compose binds PostgreSQL to loopback.
+The image provisions `moleculeflow_owner` as the local administration and
+migration role. The app uses the separate `moleculeflow_readiness` login
+with read access to the application ledger. Keep the owner DSN out of the
+API process environment.
+
+```bash
+set -a
+. ./.env
+set +a
+docker compose -f deploy/compose.yaml config --quiet
+docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 45 postgres
+export MOLECULEFLOW_DATABASE_DSN="postgresql://moleculeflow_readiness:${MOLECULEFLOW_READINESS_PASSWORD}@127.0.0.1:${MOLECULEFLOW_DB_PORT}/moleculeflow"
+env -u MOLECULEFLOW_DB_PASSWORD -u MOLECULEFLOW_READINESS_PASSWORD \
+    uv run --no-sync uvicorn moleculeflow.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+In a second shell load the same `.env` and run the checks and migration:
+
+```bash
+set -a
+. ./.env
+set +a
+curl -i http://127.0.0.1:8000/healthz
+curl -i http://127.0.0.1:8000/readyz
+MOLECULEFLOW_MIGRATION_DSN="postgresql://moleculeflow_owner:${MOLECULEFLOW_DB_PASSWORD}@127.0.0.1:${MOLECULEFLOW_DB_PORT}/moleculeflow" \
+    uv run --no-sync python -m moleculeflow.migrations
+curl --fail-with-body http://127.0.0.1:8000/readyz
+```
+
+A fresh database returns HTTP 503 before migration even when Compose shows
+healthy. After migration, readiness returns HTTP 200. The same migration
+command can be rerun against an exact ledger. The migrator waits up to 10
+seconds for a lock and limits statements to 12 seconds. A conflicting or
+untracked ledger requires operator diagnosis and an explicit repair or
+restore from a known good backup. For an existing compatible database,
+provision the readiness role before running the migration. Set
+`MOLECULEFLOW_ARTIFACT_ROOT` if the deployment uses a local artifact directory.
+Readiness then checks that the directory exists and the process has read,
+write and traverse access. Connection acquisition is bounded to one second.
+Readiness uses a nonblocking shared migration lock and an overall two-second
+check budget. Use `docker compose -f deploy/compose.yaml down` to retain the
+development volume while removing its container.
+
+Run TEST-M0-03 independently of development data:
+
+```bash
+bash scripts/verify_postgres.sh -m m0
+bash scripts/verify_postgres.sh tests/integration/test_bootstrap.py -k restart_persistence
+```
+
+Each invocation generates fresh credentials and an isolated Compose project,
+assigns a free loopback port and leaves its own named volume after teardown.
+The integration suite uses disposable databases within that project.
+The harness validates Compose, prints the image and server versions and
+writes the pytest output, database logs, configured resource limits and
+timestamped Docker memory samples under `.tmp/moleculeflow-t003-*`.
+Each Docker memory snapshot has a one-second pause before the next snapshot.
+Use timestamps for the actual cadence, and report the maximum sampled
+value for PostgreSQL, the sole Compose service. The HTTP tests drive the app
+in the pytest process. Record WSL and physical host observations separately.
 
 GitHub Actions runs the same Ruff, mypy and pytest gates on Ubuntu 24.04 and
 retains the JUnit report. Pytest runs the canonical validator, injects

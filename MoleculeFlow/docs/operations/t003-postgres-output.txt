@@ -1,0 +1,264 @@
+T003 Compose logs, resource limits and Docker memory snapshots, UTC
+Docker stats uses one snapshot followed by a one-second pause.
+A stopped container can appear as 0B / 0B.
+
+=== moleculeflow-t003-1794834446-715 ===
+Configured Docker limits
+cpus=1000000000 memory=536870912 pids=64
+Docker stats timestamp and memory
+2026-11-16T13:07:35.844Z 0B / 0B
+2026-11-16T13:07:37.131Z 10.83MiB / 512MiB
+2026-11-16T13:07:39.938Z 52.22MiB / 512MiB
+2026-11-16T13:07:42.633Z 41.22MiB / 512MiB
+2026-11-16T13:07:45.121Z 61.47MiB / 512MiB
+2026-11-16T13:07:47.846Z 67.56MiB / 512MiB
+2026-11-16T13:07:51.503Z 54.91MiB / 512MiB
+2026-11-16T13:07:54.807Z 55.61MiB / 512MiB
+2026-11-16T13:07:57.026Z 55.46MiB / 512MiB
+2026-11-16T13:07:59.339Z 54.33MiB / 512MiB
+2026-11-16T13:08:02.512Z 53.74MiB / 512MiB
+2026-11-16T13:08:04.824Z 53.42MiB / 512MiB
+2026-11-16T13:08:07.207Z 53.39MiB / 512MiB
+2026-11-16T13:08:09.674Z 55.49MiB / 512MiB
+2026-11-16T13:08:12.616Z 55.53MiB / 512MiB
+2026-11-16T13:08:14.689Z 55.52MiB / 512MiB
+2026-11-16T13:08:16.870Z 55.52MiB / 512MiB
+2026-11-16T13:08:19.153Z 55.52MiB / 512MiB
+2026-11-16T13:08:22.179Z 57.84MiB / 512MiB
+2026-11-16T13:08:24.296Z 55.52MiB / 512MiB
+2026-11-16T13:08:26.491Z 55.51MiB / 512MiB
+2026-11-16T13:08:28.573Z 55.5MiB / 512MiB
+2026-11-16T13:08:30.682Z 55.52MiB / 512MiB
+2026-11-16T13:08:33.670Z 55.51MiB / 512MiB
+2026-11-16T13:08:35.794Z 55.5MiB / 512MiB
+2026-11-16T13:08:37.929Z 69.74MiB / 512MiB
+2026-11-16T13:08:39.986Z 73.06MiB / 512MiB
+2026-11-16T13:08:43.001Z 72.4MiB / 512MiB
+2026-11-16T13:08:45.097Z 72.41MiB / 512MiB
+2026-11-16T13:08:47.194Z 72.53MiB / 512MiB
+2026-11-16T13:08:49.318Z 70.79MiB / 512MiB
+2026-11-16T13:08:52.313Z 0B / 0B
+2026-11-16T13:08:53.474Z 16.61MiB / 512MiB
+PostgreSQL log including restart
+postgres-1  | The files belonging to this database system will be owned by user "postgres".
+postgres-1  | This user must also own the server process.
+postgres-1  |
+postgres-1  | The database cluster will be initialized with locale "en_US.utf8".
+postgres-1  | The default database encoding has accordingly been set to "UTF8".
+postgres-1  | The default text search configuration will be set to "english".
+postgres-1  |
+postgres-1  | Data page checksums are disabled.
+postgres-1  |
+postgres-1  | fixing permissions on existing directory /var/lib/postgresql/data ... ok
+postgres-1  | creating subdirectories ... ok
+postgres-1  | selecting dynamic shared memory implementation ... posix
+postgres-1  | selecting default "max_connections" ... 100
+postgres-1  | selecting default "shared_buffers" ... 128MB
+postgres-1  | selecting default time zone ... Etc/UTC
+postgres-1  | creating configuration files ... ok
+postgres-1  | running bootstrap script ... ok
+postgres-1  | performing post-bootstrap initialization ... ok
+postgres-1  | syncing data to disk ... ok
+postgres-1  |
+postgres-1  |
+postgres-1  | Success. You can now start the database server using:
+postgres-1  |
+postgres-1  |     pg_ctl -D /var/lib/postgresql/data -l logfile start
+postgres-1  |
+postgres-1  | initdb: warning: enabling "trust" authentication for local connections
+postgres-1  | initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+postgres-1  | waiting for server to start....2026-11-16 13:07:44.948 UTC [74] LOG:  starting PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+postgres-1  | 2026-11-16 13:07:44.957 UTC [74] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+postgres-1  | 2026-11-16 13:07:44.994 UTC [77] LOG:  database system was shut down at 2026-11-16 13:07:43 UTC
+postgres-1  | 2026-11-16 13:07:45.037 UTC [74] LOG:  database system is ready to accept connections
+postgres-1  |  done
+postgres-1  | server started
+postgres-1  | CREATE DATABASE
+postgres-1  |
+postgres-1  |
+postgres-1  | /usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/01-readiness.sh
+postgres-1  | CREATE ROLE
+postgres-1  |
+postgres-1  | waiting for server to shut down....2026-11-16 13:07:49.634 UTC [74] LOG:  received fast shutdown request
+postgres-1  | 2026-11-16 13:07:49.650 UTC [74] LOG:  aborting any active transactions
+postgres-1  | 2026-11-16 13:07:49.680 UTC [74] LOG:  background worker "logical replication launcher" (PID 80) exited with exit code 1
+postgres-1  | 2026-11-16 13:07:49.724 UTC [75] LOG:  shutting down
+postgres-1  | 2026-11-16 13:07:49.739 UTC [75] LOG:  checkpoint starting: shutdown immediate
+postgres-1  | .2026-11-16 13:07:50.743 UTC [75] LOG:  checkpoint complete: wrote 934 buffers (11.4%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.259 s, sync=0.714 s, total=1.020 s; sync files=305, longest=0.041 s, average=0.003 s; distance=4323 kB, estimate=4323 kB; lsn=0/1931D48, redo lsn=0/1931D48
+postgres-1  | 2026-11-16 13:07:50.801 UTC [74] LOG:  database system is shut down
+postgres-1  |  done
+postgres-1  | server stopped
+postgres-1  |
+postgres-1  | PostgreSQL init process complete; ready for start up.
+postgres-1  |
+postgres-1  | 2026-11-16 13:07:51.028 UTC [1] LOG:  starting PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+postgres-1  | 2026-11-16 13:07:51.031 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+postgres-1  | 2026-11-16 13:07:51.031 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+postgres-1  | 2026-11-16 13:07:51.070 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+postgres-1  | 2026-11-16 13:07:51.084 UTC [113] LOG:  database system was shut down at 2026-11-16 13:07:50 UTC
+postgres-1  | 2026-11-16 13:07:51.100 UTC [1] LOG:  database system is ready to accept connections
+postgres-1  | 2026-11-16 13:08:39.734 UTC [419] ERROR:  permission denied for table schema_migrations
+postgres-1  | 2026-11-16 13:08:39.734 UTC [419] STATEMENT:  DELETE FROM moleculeflow_meta.schema_migrations
+postgres-1  | 2026-11-16 13:08:39.746 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:39.989 UTC [111] LOG:  checkpoint complete: wrote 46 buffers (0.6%); 1 WAL file(s) added, 0 removed, 0 recycled; write=0.013 s, sync=0.057 s, total=0.244 s; sync files=17, longest=0.050 s, average=0.004 s; distance=4581 kB, estimate=4581 kB; lsn=0/1DAB4B8, redo lsn=0/1DAB460
+postgres-1  | 2026-11-16 13:08:40.241 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:40.290 UTC [111] LOG:  checkpoint complete: wrote 4 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.004 s, sync=0.004 s, total=0.049 s; sync files=4, longest=0.003 s, average=0.001 s; distance=4354 kB, estimate=4559 kB; lsn=0/21EBF88, redo lsn=0/21EBF30
+postgres-1  | 2026-11-16 13:08:40.950 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:41.169 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.008 s, sync=0.004 s, total=0.219 s; sync files=7, longest=0.002 s, average=0.001 s; distance=4383 kB, estimate=4541 kB; lsn=0/2633C40, redo lsn=0/2633BE8
+postgres-1  | 2026-11-16 13:08:41.490 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:41.550 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.004 s, sync=0.006 s, total=0.060 s; sync files=7, longest=0.004 s, average=0.001 s; distance=4375 kB, estimate=4524 kB; lsn=0/2A79B80, redo lsn=0/2A79B28
+postgres-1  | 2026-11-16 13:08:41.775 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:41.828 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.004 s, sync=0.003 s, total=0.054 s; sync files=7, longest=0.002 s, average=0.001 s; distance=4376 kB, estimate=4510 kB; lsn=0/2EBFCE0, redo lsn=0/2EBFC88
+postgres-1  | 2026-11-16 13:08:42.078 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:42.098 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.003 s, sync=0.005 s, total=0.021 s; sync files=7, longest=0.003 s, average=0.001 s; distance=4377 kB, estimate=4496 kB; lsn=0/3306120, redo lsn=0/33060C8
+postgres-1  | 2026-11-16 13:08:42.359 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:42.384 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.005 s, sync=0.006 s, total=0.025 s; sync files=7, longest=0.003 s, average=0.001 s; distance=4378 kB, estimate=4484 kB; lsn=0/374CC10, redo lsn=0/374CBB8
+postgres-1  | 2026-11-16 13:08:42.638 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:42.670 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.005 s, sync=0.005 s, total=0.032 s; sync files=7, longest=0.004 s, average=0.001 s; distance=4377 kB, estimate=4474 kB; lsn=0/3B932B0, redo lsn=0/3B93258
+postgres-1  | 2026-11-16 13:08:42.921 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:42.939 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.003 s, sync=0.004 s, total=0.018 s; sync files=7, longest=0.002 s, average=0.001 s; distance=4378 kB, estimate=4464 kB; lsn=0/3FD9B60, redo lsn=0/3FD9B08
+postgres-1  | 2026-11-16 13:08:43.362 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:43.929 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.116 s, sync=0.156 s, total=0.568 s; sync files=7, longest=0.077 s, average=0.023 s; distance=4379 kB, estimate=4456 kB; lsn=0/44208A8, redo lsn=0/4420850
+postgres-1  | 2026-11-16 13:08:45.276 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:45.338 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.004 s, sync=0.006 s, total=0.062 s; sync files=7, longest=0.004 s, average=0.001 s; distance=4378 kB, estimate=4448 kB; lsn=0/48673F0, redo lsn=0/4867398
+postgres-1  | 2026-11-16 13:08:45.731 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:45.861 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.004 s, sync=0.005 s, total=0.131 s; sync files=7, longest=0.003 s, average=0.001 s; distance=4379 kB, estimate=4441 kB; lsn=0/4CAE108, redo lsn=0/4CAE0B0
+postgres-1  | 2026-11-16 13:08:46.494 UTC [515] ERROR:  canceling statement due to lock timeout
+postgres-1  | 2026-11-16 13:08:46.494 UTC [515] STATEMENT:
+postgres-1  | 	    SELECT c.relkind, c.relpersistence, c.relrowsecurity,
+postgres-1  | 	      EXISTS (SELECT 1 FROM pg_inherits WHERE c.oid IN (inhrelid, inhparent)),
+postgres-1  | 	      ARRAY(
+postgres-1  | 	        SELECT member.relname::text FROM pg_class member
+postgres-1  | 	        WHERE member.relnamespace = n.oid ORDER BY member.relname
+postgres-1  | 	      ),
+postgres-1  | 	      ARRAY(
+postgres-1  | 	        SELECT format('%s %s %s %s', a.attname, format_type(a.atttypid, a.atttypmod),
+postgres-1  | 	                      a.attnotnull, pg_get_expr(d.adbin, d.adrelid))
+postgres-1  | 	        FROM pg_attribute a
+postgres-1  | 	        LEFT JOIN pg_attrdef d ON (a.attrelid, a.attnum) = (d.adrelid, d.adnum)
+postgres-1  | 	        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+postgres-1  | 	        ORDER BY a.attnum
+postgres-1  | 	      ),
+postgres-1  | 	      ARRAY(
+postgres-1  | 	        SELECT CASE WHEN convalidated THEN pg_get_constraintdef(oid) END
+postgres-1  | 	        FROM pg_constraint WHERE conrelid = c.oid
+postgres-1  | 	        ORDER BY contype, conname
+postgres-1  | 	      )
+postgres-1  | 	    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+postgres-1  | 	    WHERE n.nspname = 'moleculeflow_meta' AND c.relname = 'schema_migrations'
+postgres-1  |
+postgres-1  | 2026-11-16 13:08:46.521 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:46.547 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.004 s, sync=0.007 s, total=0.027 s; sync files=7, longest=0.002 s, average=0.001 s; distance=4379 kB, estimate=4435 kB; lsn=0/50F5040, redo lsn=0/50F4FE8
+postgres-1  | 2026-11-16 13:08:46.772 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:47.055 UTC [111] LOG:  checkpoint complete: wrote 4 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.041 s, sync=0.042 s, total=0.283 s; sync files=4, longest=0.037 s, average=0.011 s; distance=4357 kB, estimate=4427 kB; lsn=0/55364B8, redo lsn=0/5536460
+postgres-1  | 2026-11-16 13:08:47.334 UTC [528] ERROR:  division by zero
+postgres-1  | 2026-11-16 13:08:47.334 UTC [528] STATEMENT:  SELECT 1 / 0
+postgres-1  | 2026-11-16 13:08:47.491 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:48.219 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.081 s, sync=0.201 s, total=0.729 s; sync files=7, longest=0.045 s, average=0.029 s; distance=4397 kB, estimate=4424 kB; lsn=0/5981A10, redo lsn=0/59819B8
+postgres-1  | 2026-11-16 13:08:49.351 UTC [111] LOG:  checkpoint starting: immediate force wait
+postgres-1  | 2026-11-16 13:08:50.224 UTC [111] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.131 s, sync=0.237 s, total=0.874 s; sync files=7, longest=0.082 s, average=0.034 s; distance=4381 kB, estimate=4420 kB; lsn=0/5DC8E38, redo lsn=0/5DC8DE0
+postgres-1  | 2026-11-16 13:08:51.772 UTC [1] LOG:  received fast shutdown request
+postgres-1  | 2026-11-16 13:08:51.776 UTC [1] LOG:  aborting any active transactions
+postgres-1  | 2026-11-16 13:08:51.799 UTC [1] LOG:  background worker "logical replication launcher" (PID 116) exited with exit code 1
+postgres-1  | 2026-11-16 13:08:51.800 UTC [111] LOG:  shutting down
+postgres-1  | 2026-11-16 13:08:51.803 UTC [111] LOG:  checkpoint starting: shutdown immediate
+postgres-1  | 2026-11-16 13:08:51.897 UTC [111] LOG:  checkpoint complete: wrote 66 buffers (0.8%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.012 s, sync=0.030 s, total=0.097 s; sync files=52, longest=0.008 s, average=0.001 s; distance=278 kB, estimate=4005 kB; lsn=0/5E0E7B0, redo lsn=0/5E0E7B0
+postgres-1  | 2026-11-16 13:08:51.914 UTC [1] LOG:  database system is shut down
+postgres-1  |
+postgres-1  | PostgreSQL Database directory appears to contain a database; Skipping initialization
+postgres-1  |
+postgres-1  | 2026-11-16 13:08:53.184 UTC [1] LOG:  starting PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+postgres-1  | 2026-11-16 13:08:53.185 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+postgres-1  | 2026-11-16 13:08:53.185 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+postgres-1  | 2026-11-16 13:08:53.199 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+postgres-1  | 2026-11-16 13:08:53.237 UTC [29] LOG:  database system was shut down at 2026-11-16 13:08:51 UTC
+postgres-1  | 2026-11-16 13:08:53.305 UTC [1] LOG:  database system is ready to accept connections
+
+=== moleculeflow-t003-1794834536-1512 ===
+Configured Docker limits
+cpus=1000000000 memory=536870912 pids=64
+Docker stats timestamp and memory
+2026-11-16T13:09:16.055Z 0B / 0B
+2026-11-16T13:09:17.978Z 3.465MiB / 512MiB
+2026-11-16T13:09:22.428Z 18.36MiB / 512MiB
+2026-11-16T13:09:24.626Z 28.4MiB / 512MiB
+2026-11-16T13:09:26.830Z 14.89MiB / 512MiB
+2026-11-16T13:09:29.236Z 25.12MiB / 512MiB
+2026-11-16T13:09:31.368Z 25.23MiB / 512MiB
+2026-11-16T13:09:34.564Z 26.05MiB / 512MiB
+2026-11-16T13:09:36.835Z 23.99MiB / 512MiB
+2026-11-16T13:09:39.088Z 14.03MiB / 512MiB
+PostgreSQL log including restart
+postgres-1  | The files belonging to this database system will be owned by user "postgres".
+postgres-1  | This user must also own the server process.
+postgres-1  |
+postgres-1  | The database cluster will be initialized with locale "en_US.utf8".
+postgres-1  | The default database encoding has accordingly been set to "UTF8".
+postgres-1  | The default text search configuration will be set to "english".
+postgres-1  |
+postgres-1  | Data page checksums are disabled.
+postgres-1  |
+postgres-1  | fixing permissions on existing directory /var/lib/postgresql/data ... ok
+postgres-1  | creating subdirectories ... ok
+postgres-1  | selecting dynamic shared memory implementation ... posix
+postgres-1  | selecting default "max_connections" ... 100
+postgres-1  | selecting default "shared_buffers" ... 128MB
+postgres-1  | selecting default time zone ... Etc/UTC
+postgres-1  | creating configuration files ... ok
+postgres-1  | running bootstrap script ... ok
+postgres-1  | performing post-bootstrap initialization ... ok
+postgres-1  | syncing data to disk ... ok
+postgres-1  |
+postgres-1  |
+postgres-1  | Success. You can now start the database server using:
+postgres-1  |
+postgres-1  |     pg_ctl -D /var/lib/postgresql/data -l logfile start
+postgres-1  |
+postgres-1  | initdb: warning: enabling "trust" authentication for local connections
+postgres-1  | initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+postgres-1  | waiting for server to start....2026-11-16 13:09:28.414 UTC [77] LOG:  starting PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+postgres-1  | 2026-11-16 13:09:28.419 UTC [77] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+postgres-1  | 2026-11-16 13:09:28.433 UTC [80] LOG:  database system was shut down at 2026-11-16 13:09:27 UTC
+postgres-1  | 2026-11-16 13:09:28.448 UTC [77] LOG:  database system is ready to accept connections
+postgres-1  |  done
+postgres-1  | server started
+postgres-1  | CREATE DATABASE
+postgres-1  |
+postgres-1  |
+postgres-1  | /usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/01-readiness.sh
+postgres-1  | CREATE ROLE
+postgres-1  |
+postgres-1  | waiting for server to shut down....2026-11-16 13:09:29.059 UTC [77] LOG:  received fast shutdown request
+postgres-1  | 2026-11-16 13:09:29.065 UTC [77] LOG:  aborting any active transactions
+postgres-1  | 2026-11-16 13:09:29.086 UTC [77] LOG:  background worker "logical replication launcher" (PID 83) exited with exit code 1
+postgres-1  | 2026-11-16 13:09:29.087 UTC [78] LOG:  shutting down
+postgres-1  | 2026-11-16 13:09:29.094 UTC [78] LOG:  checkpoint starting: shutdown immediate
+postgres-1  | 2026-11-16 13:09:29.647 UTC [78] LOG:  checkpoint complete: wrote 934 buffers (11.4%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.199 s, sync=0.336 s, total=0.561 s; sync files=305, longest=0.041 s, average=0.002 s; distance=4323 kB, estimate=4323 kB; lsn=0/1931D48, redo lsn=0/1931D48
+postgres-1  | 2026-11-16 13:09:29.659 UTC [77] LOG:  database system is shut down
+postgres-1  |  done
+postgres-1  | server stopped
+postgres-1  |
+postgres-1  | PostgreSQL init process complete; ready for start up.
+postgres-1  |
+postgres-1  | 2026-11-16 13:09:29.695 UTC [1] LOG:  starting PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+postgres-1  | 2026-11-16 13:09:29.698 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+postgres-1  | 2026-11-16 13:09:29.698 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+postgres-1  | 2026-11-16 13:09:29.706 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+postgres-1  | 2026-11-16 13:09:29.717 UTC [102] LOG:  database system was shut down at 2026-11-16 13:09:29 UTC
+postgres-1  | 2026-11-16 13:09:29.729 UTC [1] LOG:  database system is ready to accept connections
+postgres-1  | 2026-11-16 13:09:38.030 UTC [1] LOG:  received fast shutdown request
+postgres-1  | 2026-11-16 13:09:38.035 UTC [1] LOG:  aborting any active transactions
+postgres-1  | 2026-11-16 13:09:38.044 UTC [1] LOG:  background worker "logical replication launcher" (PID 105) exited with exit code 1
+postgres-1  | 2026-11-16 13:09:38.050 UTC [100] LOG:  shutting down
+postgres-1  | 2026-11-16 13:09:38.053 UTC [100] LOG:  checkpoint starting: shutdown immediate
+postgres-1  | 2026-11-16 13:09:38.107 UTC [100] LOG:  checkpoint complete: wrote 65 buffers (0.8%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.008 s, sync=0.028 s, total=0.058 s; sync files=49, longest=0.005 s, average=0.001 s; distance=235 kB, estimate=235 kB; lsn=0/196CBB0, redo lsn=0/196CBB0
+postgres-1  | 2026-11-16 13:09:38.113 UTC [1] LOG:  database system is shut down
+postgres-1  |
+postgres-1  | PostgreSQL Database directory appears to contain a database; Skipping initialization
+postgres-1  |
+postgres-1  | 2026-11-16 13:09:39.372 UTC [1] LOG:  starting PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+postgres-1  | 2026-11-16 13:09:39.383 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+postgres-1  | 2026-11-16 13:09:39.383 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+postgres-1  | 2026-11-16 13:09:39.448 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+postgres-1  | 2026-11-16 13:09:39.514 UTC [28] LOG:  database system was shut down at 2026-11-16 13:09:38 UTC
+postgres-1  | 2026-11-16 13:09:39.555 UTC [1] LOG:  database system is ready to accept connections

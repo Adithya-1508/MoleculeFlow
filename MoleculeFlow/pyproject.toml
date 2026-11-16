@@ -2,10 +2,16 @@
 name = "moleculeflow"
 version = "0.1.0"
 requires-python = "==3.12.13"
-dependencies = ["pydantic==2.14.3"]
+dependencies = [
+    "fastapi>=0.163.1",
+    "psycopg[binary,pool]==3.3.9",
+    "pydantic==2.14.3",
+    "uvicorn>=0.54.0",
+]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "jsonschema==4.26.0",
     "jsonschema-path>=0.5.0",
     "markdown-it-py>=4.3.0",

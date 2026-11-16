@@ -6,10 +6,10 @@ job state, and CPU and GPU workers with traceable inputs and results. The first
 planned execution path uses a deterministic CPU mock. Later work will evaluate
 deadline-aware scheduling with measured runtime and memory profiles.
 
-**Current status.** M0 task T001 is complete. The repository contains the
-specifications, contracts, and a verified CPU-only Python development
-foundation. The job API, worker execution, and performance experiments are
-planned. See the [implementation status](MoleculeFlow/docs/operations/implementation-status.md)
+**Current status.** M0 tasks T001 and T002 are complete. PR #1 merged the
+contract validation gates, and PR #2 merged the CI trigger correction. The
+post-merge checks passed on main. T003 adds the PostgreSQL foundation and
+migration-aware readiness. See the [implementation status](MoleculeFlow/docs/operations/implementation-status.md)
 and [milestone roadmap](MoleculeFlow/ROADMAP.md).
 
 ## Development setup
@@ -23,11 +23,13 @@ cd MoleculeFlow
 uv sync --locked --all-groups --no-python-downloads --python "$(command -v python3.12)"
 uv run --no-sync ruff check .
 uv run --no-sync mypy
-uv run --no-sync pytest -m m0
+bash scripts/verify_postgres.sh -m m0
 ```
 
 See the [full bootstrap instructions](MoleculeFlow/docs/operations/development.md#t001-cpu-only-bootstrap)
 for interpreter setup, formatting checks, and supplemental Windows commands.
+The [T003 instructions](MoleculeFlow/docs/operations/development.md#t003-postgresql-foundation)
+cover Docker, migration, readiness and evidence.
 The [project README](MoleculeFlow/README.md) links the architecture, contracts,
 and Spec Kit workflow.
 

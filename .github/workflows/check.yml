@@ -38,14 +38,22 @@ jobs:
         run: uv run --no-sync ruff format --check moleculeflow scripts tests
       - name: Mypy
         run: uv run --no-sync mypy
-      - name: Contract acceptance and regression tests
+      - name: Contract, regression and PostgreSQL acceptance tests
         id: tests
-        run: uv run --no-sync pytest -ra --junitxml=.tmp/check-results.xml
+        run: bash scripts/verify_postgres.sh
       - name: Retain test report
         if: "!cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-results
           path: MoleculeFlow/.tmp/check-results.xml
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Retain PostgreSQL diagnostics
+        if: "!cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-diagnostics
+          path: MoleculeFlow/.tmp/moleculeflow-t003-*/*
           include-hidden-files: true
           if-no-files-found: error

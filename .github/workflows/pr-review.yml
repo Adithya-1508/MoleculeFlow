@@ -6,10 +6,6 @@ on:
   issue_comment:
     types: [created]
 
-concurrency:
-  group: pr-review-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
   pull-requests: write
@@ -20,6 +16,9 @@ jobs:
     name: Adversarial AI Review
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
     if: >-
       (
         github.event_name == 'pull_request' &&
@@ -33,24 +32,37 @@ jobs:
         github.event.sender.type != 'Bot' &&
         github.event.comment.user.login == github.repository_owner &&
         github.event.issue.state == 'open' &&
-        trim(github.event.comment.body) == '/review'
+        github.event.comment.body == '/review'
       )
     steps:
-      - name: Verify trusted PR metadata and reject forks
+      - name: Verify trusted PR metadata, draft state, and exact command
         if: github.event_name == 'issue_comment'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.issue.pull_request.url }}
           EXPECTED_REPO: ${{ github.repository }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
+          # Enforce exact case-sensitive command matching
+          if [ "${COMMENT_BODY}" != "/review" ]; then
+            echo "::error::Exact case-sensitive command '/review' required. Aborting review."
+            exit 1
+          fi
+
           # Query GitHub API to fetch trusted PR details before privileged reviewer invocation
           PR_JSON=$(gh api "${PR_URL}")
           HEAD_REPO=$(echo "${PR_JSON}" | jq -r '.head.repo.full_name')
           BASE_REPO=$(echo "${PR_JSON}" | jq -r '.base.repo.full_name')
           PR_STATE=$(echo "${PR_JSON}" | jq -r '.state')
+          IS_DRAFT=$(echo "${PR_JSON}" | jq -r '.draft')
 
           if [ "${PR_STATE}" != "open" ]; then
             echo "::error::Pull request is not open (state: ${PR_STATE}). Aborting review."
+            exit 1
+          fi
+
+          if [ "${IS_DRAFT}" = "true" ]; then
+            echo "::error::Pull request is a draft. Secret-dependent review execution is prohibited on draft pull requests."
             exit 1
           fi
 
@@ -78,10 +90,11 @@ jobs:
           CONFIG.MODEL: "gemini/gemini-3.8-flash"
           CONFIG.FALLBACK_MODELS: "[]"
           CONFIG.GIT_PROVIDER: "github"
+          CONFIG.CONFIG_BRANCH: "main"
           CONFIG.REPO_CONTEXT_FROM_DEFAULT_BRANCH: "true"
           GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
           GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "false"
           GITHUB_ACTION_CONFIG.AUTO_IMPROVE: "false"
           GITHUB_ACTION_CONFIG.FAIL_ON_TOOL_ERRORS: "true"
-          PR_REVIEWER.NUM_CODE_SUGGESTIONS: "0"
+          PR_CODE_SUGGESTIONS.NUM_CODE_SUGGESTIONS_PER_CHUNK: "0"
           CONFIG.ENABLE_AUTO_APPROVAL: "false"

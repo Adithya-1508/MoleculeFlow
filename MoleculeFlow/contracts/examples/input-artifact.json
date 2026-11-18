@@ -1,0 +1,9 @@
+{
+  "artifact_id": "22222222-2222-4222-8222-222222222222",
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "size_bytes": 0,
+  "media_type": "application/octet-stream",
+  "kind": "INPUT",
+  "status": "VERIFIED",
+  "created_at": "2026-11-18T00:00:00Z"
+}

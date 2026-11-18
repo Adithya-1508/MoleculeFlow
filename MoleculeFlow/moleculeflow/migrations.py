@@ -12,9 +12,11 @@ from psycopg.pq import TransactionStatus
 MIGRATION_LOCK = 0x4D6F6C6563756C65
 BOOTSTRAP_PATH = Path(__file__).resolve().parents[1] / "migrations/000_bootstrap.sql"
 LIFECYCLE_PATH = BOOTSTRAP_PATH.with_name("001_lifecycle.sql")
+INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
+    (2, "e276b139f41ceb32f6e135fc3768f5df5f88fdff4ab114745cffb92ec7de8da5"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -52,7 +54,7 @@ HAS_UNTRACKED_OBJECTS = sql.SQL("""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
-    ORDER BY version LIMIT 3
+    ORDER BY version LIMIT 4
 """
 HAS_LIFECYCLE = "SELECT to_regnamespace('moleculeflow') IS NOT NULL"
 READ_LIFECYCLE = """
@@ -100,6 +102,9 @@ READ_LIFECYCLE = """
         ORDER BY signature::text COLLATE "C"), 'UTF8')), 'hex') FROM objects
 """
 LIFECYCLE_STRUCTURE = "448607eced57f60ca4fbfc8f36f265679b31f40aa4d834b6dce37bdc34c26cc8"
+INPUT_UPLOADS_STRUCTURE = (
+    "2a4aa024abcd8438615298ce614a39de61aaa2d42031d124e9a6951ac5e3461c"
+)
 READ_STRUCTURE = """
     SELECT c.relkind, c.relpersistence,
       c.relrowsecurity OR c.relforcerowsecurity
@@ -164,6 +169,12 @@ def _execute_lifecycle(
     connection.execute(script)
 
 
+def _execute_input_uploads(
+    connection: psycopg.Connection[tuple[object, ...]], script: str
+) -> None:
+    connection.execute(script)
+
+
 def validate_structure(structure: tuple[object, ...] | None) -> None:
     if structure != EXPECTED_STRUCTURE:
         raise MigrationError("migration ledger missing or schema mismatch")
@@ -181,8 +192,9 @@ def validate_history(
         raise MigrationError("migration checksum mismatch")
 
 
-def validate_lifecycle(structure: tuple[object, ...] | None) -> None:
-    if structure != (LIFECYCLE_STRUCTURE,):
+def validate_lifecycle(structure: tuple[object, ...] | None, version: int = 2) -> None:
+    expected = LIFECYCLE_STRUCTURE if version == 1 else INPUT_UPLOADS_STRUCTURE
+    if structure != (expected,):
         raise MigrationError("lifecycle schema missing or schema mismatch")
 
 
@@ -204,7 +216,7 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
     """Advance one validated migration at a time, reacquiring the lock after commit."""
     scripts = []
     for path, (_, digest) in zip(
-        (BOOTSTRAP_PATH, LIFECYCLE_PATH), SUPPORTED, strict=True
+        (BOOTSTRAP_PATH, LIFECYCLE_PATH, INPUT_UPLOADS_PATH), SUPPORTED, strict=True
     ):
         contents = path.read_bytes()
         if sha256(contents).hexdigest() != digest:
@@ -230,16 +242,25 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                 validate_structure(connection.execute(READ_STRUCTURE).fetchone())
                 history = connection.execute(READ_LEDGER).fetchall()
                 validate_history(history, allow_prefix=True)
-                if len(history) == len(SUPPORTED):
-                    validate_lifecycle(connection.execute(READ_LIFECYCLE).fetchone())
-                    return applied
-                if connection.execute(HAS_LIFECYCLE).fetchone() == (True,):
-                    raise MigrationError(
-                        "database contains untracked lifecycle objects"
+                next_version = len(history)
+                if next_version > 1:
+                    validate_lifecycle(
+                        connection.execute(READ_LIFECYCLE).fetchone(), next_version - 1
                     )
-                _execute_lifecycle(connection, scripts[1])
-                version, digest = SUPPORTED[1]
-                validate_lifecycle(connection.execute(READ_LIFECYCLE).fetchone())
+                if next_version == len(SUPPORTED):
+                    return applied
+                if next_version == 1:
+                    if connection.execute(HAS_LIFECYCLE).fetchone() == (True,):
+                        raise MigrationError(
+                            "database contains untracked lifecycle objects"
+                        )
+                    _execute_lifecycle(connection, scripts[1])
+                else:
+                    _execute_input_uploads(connection, scripts[2])
+                version, digest = SUPPORTED[next_version]
+                validate_lifecycle(
+                    connection.execute(READ_LIFECYCLE).fetchone(), version
+                )
             else:
                 if _has_untracked_objects(connection):
                     raise MigrationError(
@@ -286,7 +307,7 @@ def main() -> int:
         )
         return 1
     print(
-        "Migrations through 001 applied." if applied else "Migrations already applied."
+        "Migrations through 002 applied." if applied else "Migrations already applied."
     )
     return 0
 

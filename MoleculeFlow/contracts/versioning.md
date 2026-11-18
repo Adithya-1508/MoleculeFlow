@@ -14,6 +14,14 @@ and digest). [ADR 0002](../docs/adr/0002-submission-manifest.md) defines the
 different preimage for `Job.manifest_sha256`. The job digest remains immutable.
 The worker grant and result contracts retain their own manifest digests.
 
+For input uploads, the identity is the server-computed SHA-256, actual byte length
+and lowercase artifact media type. The optional checksum is an assertion, including
+on replay. A completed key is resolved before the new-upload media allowlist and
+storage quota. Active keys return a bounded conflict. An expired writer can be
+replaced with a fresh reservation without releasing its old storage accounting.
+Completed keys are retained while their artifacts are retained. See
+[ADR 0003](../docs/adr/0003-input-artifacts.md) for the M1 policy.
+
 Pagination is stable keyset order `(created_at, job_id)` descending with a tenant-bound opaque cursor, max200 records, default50. Concurrent creation may appear only on a new first page; a page walk promises no snapshot isolation. The cursor expires after24h and returns400 INVALID_CURSOR when invalid. Tenant identity is always taken from auth, never query/body. Cross-tenant identifiers return404.
 
 Schema files under `schemas/` are JSON Schema2020-12. `schema-bundle.json` contains the shared authoritative definitions; named schema files are self-contained derived views and must be regenerated atomically when definitions change. OpenAPI component definitions must remain structurally equal to the bundle. Examples are schema fixtures, not real jobs or credentials. `examples/index.json` maps each example to its schema. Future CI checks reference resolution, example validity, duplicate operation IDs, and breaking changes against the last approved contract baseline.

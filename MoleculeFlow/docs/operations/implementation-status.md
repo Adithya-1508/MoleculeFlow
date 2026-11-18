@@ -5,11 +5,13 @@ The [M0 acceptance assessment](m0-acceptance.md) records the decision basis
 for owner sign-off on the v0.1.0 foundation candidate. The next planned
 milestone is M1 durable lifecycle.
 
-Updated 2026-11-18 for T101. Durable submission and migration 001 passed
-85 local and remote tests in [PR #7](https://github.com/Adithya-1508/MoleculeFlow/pull/7).
+Updated 2026-11-18 for T101. The owner accepted durable submission and
+migration 001. The changes merged in [PR #7](https://github.com/Adithya-1508/MoleculeFlow/pull/7)
+at `f9405103fb05313718f2543a7b096e229d7bad74`. The
+[post-merge deterministic suite](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44308378666)
+passed on that commit with an accepted baseline of 89 tests.
 The [T101 verification report](t101-verification.md) records results,
-resource measurements and the advisory Gemini timeout. Owner acceptance,
-T102 and T103 remain open.
+resource measurements and the advisory Gemini timeout. T102 and T103 remain open.
 
 - **Ratified.** C1–C8 with C2 clarified, D01–D02, Apache-2.0, the pinned
   Spec Kit workflow, approved Python 3.12 toolchain and CPU-only resource

@@ -203,6 +203,41 @@ bash scripts/verify_postgres.sh -m m1
 bash scripts/verify_postgres.sh
 ~~~
 
+## T102 input storage
+
+Use a dedicated service-owned Linux-local artifact root with hard links,
+directory locks and directory fsync. Mount the same root into every local API
+process and the reconciler. Keep 10 GiB free on the physical host. The
+mount-level check requires 10 GiB plus the full configured global budget
+free to cover reservations that may still write. For a WSL2 or Docker virtual
+disk, check the physical host separately. See
+[ADR 0003](../adr/0003-input-artifacts.md) for the durability envelope.
+
+Configure the separate `MOLECULEFLOW_ARTIFACT_DATABASE_DSN` with the
+`moleculeflow_artifact` role. For an existing deployment, provision that role
+using its operator-managed password before running migration 002. For a fresh
+Compose volume, set `MOLECULEFLOW_ARTIFACT_PASSWORD` at initialization.
+Use the same limits for every API process sharing the database and storage.
+A tenant is subject to the lower of the operator default and the tenant
+row's `max_artifact_bytes`. Each API process uses a pool of at most two
+artifact connections alongside the existing two submission connections.
+
+| Setting after `MOLECULEFLOW_` | Default |
+|---|---:|
+| `MAX_INPUT_BYTES` | 67108864 |
+| `TENANT_ARTIFACT_BYTES` | 536870912 |
+| `TENANT_UPLOAD_RESERVATIONS` | 2 |
+| `GLOBAL_UPLOAD_RESERVATIONS` | 4 |
+| `UPLOAD_STREAMS` | 2 |
+| `DOWNLOAD_STREAMS` | 2 |
+| `ARTIFACT_CHUNK_BYTES` | 131072 |
+| `GLOBAL_ARTIFACT_BYTES` | 4294967296 |
+| `ARTIFACT_TIMEOUT_SECONDS` | 120 |
+| `ARTIFACT_CLEANUP_GRACE_SECONDS` | 86400 |
+
+Run `uv run --no-sync python -m src.moleculeflow.artifacts.reconcile` with
+the artifact database and root settings to process one bounded batch.
+
 ## Operator response
 
 Queue age increases: check eligible pool capacity, blocked devices, reaper age and database wait. Rate-limit admission before adding workers if the DB is saturated. Orphan volume grows: inspect upload failures and tombstone/delete backlog. Lease expires: inspect runtime and heartbeat path, confirm supervisor exit and leave the physical slot quarantined until verified. Restore: stop admission and workers, restore DB and exact referenced artifact versions, verify checksums and result/attempt consistency, fence pre-restore worker sessions, then reopen traffic. Test readiness before resuming jobs.

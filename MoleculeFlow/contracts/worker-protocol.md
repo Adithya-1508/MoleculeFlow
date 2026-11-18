@@ -22,6 +22,10 @@ A worker identity is not a tenant user. Its credential may fetch only input arti
 
 ## Artifact transfer and result publication
 
+[ADR 0003](../docs/adr/0003-input-artifacts.md) governs M1 tenant input admission,
+content signatures, reservation accounting and replay. Candidate upload and worker
+authorization retain the separate attempt-scoped contract below.
+
 Input uploads default to 64 MiB; candidate uploads to 256 MiB each, at most 32 outputs. Model catalogs can lower these caps. All bytes count against the tenant's 512 MiB development quota, including reserved uploads. Request JSON is bounded to 256 KiB. The application enforces cumulative stream size even when Content-Length is absent or wrong. No archive unpacking or arbitrary remote fetch is provided by this interface.
 
 Persist a reservation before writing bytes. Default hard transfer/verification timeout is 120 seconds. Artifact backend writes a unique immutable name, computes SHA-256 over actual bytes, verifies type/size, fsyncs local bytes and directory or verifies durable object-store completion, and only then marks VERIFIED. An optional claimed SHA mismatch is 422 and never creates a verified artifact. A cancelled/expired attempt cannot finish candidate registration. Upload retries use Idempotency-Key scoped to tenant+input endpoint or attempt+candidate endpoint. Matching bytes return the original artifact; changed bytes conflict. The receiver must still drain safely or terminate the request before returning a replay.

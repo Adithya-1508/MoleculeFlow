@@ -61,6 +61,13 @@ regression reproduced the HTTP 503 with 96 MiB above the floor in
 reservations and keeps the same floor. PostgreSQL still enforces the 4 GiB
 global accounted storage limit.
 
+The [corrected deterministic run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44322032871)
+passed on `94c5796c9b366483b05b3bf8df8068c47091348c` in
+[PR #8](https://github.com/Adithya-1508/MoleculeFlow/pull/8).
+GitHub reported 125 passing tests in 40.32 s and 16,552,955,904 bytes
+available on the ext4 test filesystem. The test command, Compose teardown,
+and retained-volume check exited 0.
+
 The [automatic Gemini review](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44319712018)
 failed with a Gemini HTTP 503 `UNAVAILABLE` response. PR-Agent published no
 findings. The workflow received no manual rerun.

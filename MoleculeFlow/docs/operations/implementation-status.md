@@ -11,7 +11,12 @@ at `f9405103fb05313718f2543a7b096e229d7bad74`. The
 [post-merge deterministic suite](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44308378666)
 passed on that commit with an accepted baseline of 89 tests.
 The [T101 verification report](t101-verification.md) records results,
-resource measurements and the advisory Gemini timeout. T102 and T103 remain open.
+resource measurements and the advisory Gemini timeout.
+
+T102 passed [local verification](t102-verification.md) and
+[deterministic CI](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44322032871).
+[PR #8](https://github.com/Adithya-1508/MoleculeFlow/pull/8) awaits owner
+acceptance. T103 remains open.
 
 - **Ratified.** C1–C8 with C2 clarified, D01–D02, Apache-2.0, the pinned
   Spec Kit workflow, approved Python 3.12 toolchain and CPU-only resource

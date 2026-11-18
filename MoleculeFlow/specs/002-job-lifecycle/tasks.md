@@ -20,11 +20,11 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
   - Verification: [T101 report](../../docs/operations/t101-verification.md) records the local and remote checks. The owner accepted T101, [PR #7](https://github.com/Adithya-1508/MoleculeFlow/pull/7) merged, and [post-merge CI](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44308378666) passed.
 ## Phase 4: User Story 2
 
-- [ ] T102 [US2] Upload and retrieve tenant inputs in src/moleculeflow/api/artifacts.py, src/moleculeflow/artifacts/local.py. Prerequisites: M0 and T101. Use server-generated paths, bounded streaming, durability before DB registration and an unlinked orphan cleanup policy.
+- [x] T102 [US2] Upload and retrieve tenant inputs in src/moleculeflow/api/artifacts.py, src/moleculeflow/artifacts/local.py. Prerequisites: M0 and T101. Use server-generated paths, bounded streaming, durability before DB registration and an unlinked orphan cleanup policy.
   - Acceptance: Given malformed, oversized or unauthorized input, when I attempt upload or retrieval, then the API rejects it and no job can reference it.
   - Required test: TEST-M1-02. Enforce streamed bytes independently of Content-Length, verify SHA-256 and prevent traversal.
   - Contract decision: [ADR 0003](../../docs/adr/0003-input-artifacts.md) defines input admission, replay, reservation accounting and Linux-local durability.
-  - Completion evidence: Retain chunked oversized request test, ownership tests and corrupt-read evidence.
+  - Completion evidence: [Local verification](../../docs/operations/t102-verification.md) and [deterministic PR CI](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44322032871) passed. [PR #8](https://github.com/Adithya-1508/MoleculeFlow/pull/8) awaits owner acceptance.
 ## Phase 5: User Story 3
 
 - [ ] T103 [US3] Query and cancel work in src/moleculeflow/api/lifecycle.py, src/moleculeflow/db/transitions.py. Prerequisites: M0 and T102. Use stable keyset pagination and guarded cancel transaction. M2 extends cancellation to RUNNING without changing wire shape.

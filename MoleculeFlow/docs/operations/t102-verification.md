@@ -139,3 +139,41 @@ The worker pool bounds abandoned operations and drains them during graceful
 shutdown. A kernel syscall can outlive its HTTP deadline and require process
 termination. The filesystem trust and crash envelope remain those of
 [ADR 0003](../adr/0003-input-artifacts.md).
+
+## Final targeted remediation
+
+On reviewed head `7fe9020972e8e7318ce18b765097e1a8b35e88d9`, both
+reviewer probes reproduced against PostgreSQL 17.12. The upload login
+confirmed reclamation while the staged file still existed. A live API
+returned 409 for an active key with supported media and 415 for the same
+key with well-formed unsupported media. The original evidence is in
+`.tmp/t102-final-review-probe-results.txt`.
+
+| Finding | Regression evidence |
+|---|---|
+| Physical reclamation authority | The actual artifact login cannot record reclamation through either transition routine. The aged tombstone, 64 MiB charge and staged bytes survive denied calls. The reconciler removes the exact path and finishes directory fsync before confirming. Unlink, fsync and database confirmation failures retain the charge. Retrying without the fault converges and the next reconciliation is a no-op. The reconciler cannot reserve, finalize, change verified identity or submit jobs. Its guarded routine is migration-owned, uses the catalog search path and denies PUBLIC execution. |
+| Credential isolation | The reconciler command requires `MOLECULEFLOW_RECONCILER_DATABASE_DSN`. Supplying only the artifact DSN returns a configuration error. HTTP child processes launch with an explicit environment and a role-filtered synthetic password file. The deployment commands keep the reconciler DSN and password out of the HTTP, submission-only and readiness-only launch environments. |
+| Active receipt precedence | Two real HTTP processes hold an active upload while the contender sends supported, unsupported and malformed media. Responses are 409, 409 and 415. A distinct unsupported key and an expired key return 415. Completed exact replay returns 200 and changed media returns 409. The rejected requests preserve receipts and create no replacement charge or file. |
+
+Final migration 002 has SQL checksum
+`ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3`
+and catalog fingerprint
+`fc4e1ae381b84e14ec2298dd8255d2a34539b4b930a995dc68541a640d96ead0`.
+The migrator rejects both obsolete pre-merge 002 checksums. Accepted SQL
+files 000 and 001 remain byte-identical. Provision the reconciler role
+before upgrading from T101. See [operator setup](development.md#t102-input-storage).
+
+The full locked suite passed **144 tests** in 114.97 s on the isolated
+PostgreSQL 17.12 Docker runner. This includes the reviewed 139 and five
+new cases. Locked sync, Ruff lint and format, strict mypy, and contract
+validation exited 0. The suite retained the migration and readiness checks,
+restart and manifest checks, quota races, and live deadline probes.
+JUnit, command output, and samples are under
+`.tmp/t102-docker-full-c0c8b125/`.
+
+The WSL2 engine reported two CPUs and 3,051,089,920 bytes of visible
+memory. PostgreSQL peaked at 51.98 MiB over 46 samples and the runner
+peaked at 282.20 MiB over 45 samples. Their separate peaks sum to
+334.18 MiB. The live API streamed 64 MiB each way and reached 69,444 KiB
+peak RSS, 8,796 KiB above readiness. The physical Windows volume had
+164,152,745,984 bytes free.

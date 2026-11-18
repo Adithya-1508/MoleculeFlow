@@ -5,6 +5,7 @@ psql --no-psqlrc --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
 CREATE ROLE moleculeflow_readiness LOGIN PASSWORD :'password' CONNECTION LIMIT 8;
 CREATE ROLE moleculeflow_submission NOLOGIN CONNECTION LIMIT 8;
 CREATE ROLE moleculeflow_artifact NOLOGIN CONNECTION LIMIT 8;
+CREATE ROLE moleculeflow_reconciler NOLOGIN CONNECTION LIMIT 2;
 \getenv submission_password MOLECULEFLOW_SUBMISSION_PASSWORD
 SELECT format('ALTER ROLE moleculeflow_submission LOGIN PASSWORD %L', :'submission_password')
 WHERE :'submission_password' <> ''
@@ -12,5 +13,9 @@ WHERE :'submission_password' <> ''
 \getenv artifact_password MOLECULEFLOW_ARTIFACT_PASSWORD
 SELECT format('ALTER ROLE moleculeflow_artifact LOGIN PASSWORD %L', :'artifact_password')
 WHERE :'artifact_password' <> ''
+\gexec
+\getenv reconciler_password MOLECULEFLOW_RECONCILER_PASSWORD
+SELECT format('ALTER ROLE moleculeflow_reconciler LOGIN PASSWORD %L', :'reconciler_password')
+WHERE :'reconciler_password' <> ''
 \gexec
 SQL

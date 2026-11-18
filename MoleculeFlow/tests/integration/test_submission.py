@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from queue import Queue
+from tempfile import NamedTemporaryFile
 from threading import Barrier, Event
 from time import monotonic
 from types import SimpleNamespace
@@ -27,7 +28,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -112,6 +113,7 @@ class Seeded:
     admin: str
     settings: Settings
     root: Path
+    reconciler_dsn: SecretStr
 
     def artifact(
         self,
@@ -209,7 +211,10 @@ def seeded(database: tuple[str, str], tmp_path: Path) -> Seeded:
         artifact_root=tmp_path,
         tenant_tokens=SecretStr(json.dumps(claims)),
     )
-    fixture = Seeded(admin, settings, tmp_path)
+    reconciler = make_conninfo(
+        os.environ["MOLECULEFLOW_TEST_RECONCILER_DSN"], dbname=name, port=compose_port()
+    )
+    fixture = Seeded(admin, settings, tmp_path, SecretStr(reconciler))
     fixture.artifact(INPUT)
     return fixture
 
@@ -535,6 +540,31 @@ def test_t102_two_processes_reserve_and_replay_at_quota(
                     Event().wait(0.02)
                 else:
                     pytest.fail("first process never committed its reservation")
+                receipt_query = (
+                    "SELECT artifact_id, writer_deadline, superseded_at, tombstoned_at,"
+                    " reclaimed_at FROM moleculeflow.input_uploads ORDER BY artifact_id"
+                )
+                before = conn.execute(receipt_query).fetchall()
+            files = set(seeded.root.iterdir())
+            for key, media, status in (
+                ("upload", "application/json", 409),
+                ("upload", "malformed", 415),
+                ("new-media", "application/json", 415),
+            ):
+                error(
+                    second_api.post(
+                        "/v1/artifacts",
+                        headers=upload_headers(key, media=media),
+                        content=b"ab",
+                    ),
+                    status,
+                )
+            with psycopg.connect(seeded.admin) as conn:
+                assert conn.execute(receipt_query).fetchall() == before
+            # The original writer can create its stage, but rejected keys have no path.
+            assert set(seeded.root.iterdir()) - files <= {
+                seeded.root / local.temporary_name(before[0][0].hex)
+            }
             error(
                 second_api.post(
                     "/v1/artifacts", headers=upload_headers(), content=b"ab"
@@ -585,14 +615,203 @@ def test_t102_two_processes_reserve_and_replay_at_quota(
 
 
 def reconcile_seeded(seeded: Seeded) -> tuple[int, int]:
-    dsn = seeded.settings.artifact_database_dsn
-    assert dsn is not None
+    dsn = seeded.reconciler_dsn
 
     async def run() -> tuple[int, int]:
         async with database_pool(dsn) as pool:
             return await reconcile(pool, seeded.root)
 
     return asyncio.run(run())
+
+
+def test_t102_reconciler_launch_requires_separate_dsn(seeded: Seeded) -> None:
+    command = [sys.executable, "-m", "src.moleculeflow.artifacts.reconcile"]
+    environment = {
+        name: os.environ[name]
+        for name in ("HOME", "PATH", "PGPASSFILE")
+        if name in os.environ
+    }
+    environment["MOLECULEFLOW_ARTIFACT_ROOT"] = str(seeded.root)
+    api_dsn = seeded.settings.artifact_database_dsn
+    assert api_dsn is not None
+    without = subprocess.run(
+        command,
+        env=environment
+        | {
+            "MOLECULEFLOW_ARTIFACT_DATABASE_DSN": api_dsn.get_secret_value(),
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert without.returncode == 1 and "Configure the reconciler" in without.stdout
+    cleanup_dsn = seeded.reconciler_dsn.get_secret_value()
+    with_dsn = subprocess.run(
+        command,
+        env=environment
+        | {
+            "MOLECULEFLOW_RECONCILER_DATABASE_DSN": cleanup_dsn,
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert with_dsn.returncode == 0 and "tombstoned=0 reclaimed=0" in with_dsn.stdout
+
+
+def test_t102_live_media_policy_for_expired_and_completed_keys(seeded: Seeded) -> None:
+    dsn = seeded.settings.artifact_database_dsn
+    assert dsn is not None
+    with psycopg.connect(dsn.get_secret_value()) as conn:
+        assert conn.execute(
+            "SELECT moleculeflow.reserve_input(%s,%s,%s,%s,%s::bigint[])",
+            (
+                TENANT,
+                uuid4(),
+                uuid4(),
+                "expired",
+                artifacts.admission_policy(seeded.settings),
+            ),
+        ).fetchone() == (201,)
+    age_upload(seeded, "expired", past_grace=False)
+    with (
+        api_process(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as conn,
+    ):
+        first = client.post("/v1/artifacts", headers=upload_headers(), content=b"x")
+        assert first.status_code == 201
+        before = conn.execute(
+            "SELECT * FROM moleculeflow.input_uploads ORDER BY key"
+        ).fetchall()
+        paths = set(seeded.root.iterdir())
+        for key, status in (("expired", 415), ("upload", 409)):
+            error(
+                client.post(
+                    "/v1/artifacts",
+                    headers=upload_headers(key, media="application/json"),
+                    content=b"x",
+                ),
+                status,
+            )
+        replay = client.post("/v1/artifacts", headers=upload_headers(), content=b"x")
+        assert replay.status_code == 200 and replay.json() == first.json()
+        assert (
+            conn.execute(
+                "SELECT * FROM moleculeflow.input_uploads ORDER BY key"
+            ).fetchall()
+            == before
+        )
+        assert set(seeded.root.iterdir()) == paths
+
+
+@pytest.mark.parametrize("fault", ["unlink", "fsync", "database"])
+def test_t102_only_reconciler_releases_physical_orphan_charge(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    api_dsn = seeded.settings.artifact_database_dsn
+    assert api_dsn is not None
+    identity, writer = uuid4(), uuid4()
+    reserve = "SELECT moleculeflow.reserve_input(%s,%s,%s,%s,%s::bigint[])"
+    transition = "SELECT moleculeflow.transition_input(%s,%s,%s,%s)"
+    cleanup = "SELECT moleculeflow.reconcile_input(%s,%s,%s)"
+    args = (
+        TENANT,
+        identity,
+        writer,
+        "orphan",
+        artifacts.admission_policy(seeded.settings),
+    )
+    with psycopg.connect(api_dsn.get_secret_value(), autocommit=True) as api:
+        assert api.execute(reserve, args).fetchone() == (201,)
+        assert api.execute(
+            transition, (TENANT, identity, "stage", writer)
+        ).fetchone() == (True,)
+        orphan = seeded.root / local.temporary_name(identity.hex)
+        orphan.write_bytes(b"staged fixture")
+        age_upload(seeded, "orphan", past_grace=True)
+        with psycopg.connect(
+            seeded.reconciler_dsn.get_secret_value(), autocommit=True
+        ) as worker:
+            assert worker.execute(cleanup, (TENANT, identity, "expire")).fetchone() == (
+                True,
+            )
+            for query, values in (
+                (reserve, args),
+                (transition, (TENANT, identity, "finalize", writer)),
+                (
+                    "UPDATE moleculeflow.artifacts SET sha256 = sha256 WHERE id = %s",
+                    (INPUT,),
+                ),
+                ("INSERT INTO moleculeflow.jobs DEFAULT VALUES", ()),
+            ):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    worker.execute(query, values)
+            assert worker.execute(cleanup, (TENANT, INPUT, "reclaim")).fetchone() == (
+                False,
+            )
+        before = api.execute(
+            "SELECT tombstoned_at, reclaimed_at FROM moleculeflow.input_uploads"
+            " WHERE artifact_id = %s",
+            (identity,),
+        ).fetchone()
+        assert before is not None and before[0] is not None and before[1] is None
+        assert api.execute(
+            transition, (TENANT, identity, "reclaim", writer)
+        ).fetchone() == (False,)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            api.execute(cleanup, (TENANT, identity, "reclaim"))
+        assert orphan.read_bytes() == b"staged fixture"
+
+    fsync, reclaimed = os.fsync, artifacts.reclaimed
+    synced = Event()
+
+    def sync_directory(fd: int) -> None:
+        assert not orphan.exists()
+        fsync(fd)
+        synced.set()
+
+    async def confirm(pool: submission.Pool, tenant: UUID, target: UUID) -> bool:
+        assert synced.is_set() and not orphan.exists()
+        return await reclaimed(pool, tenant, target)
+
+    def fail(*_: object, **__: object) -> None:
+        raise OSError("injected cleanup I/O failure")
+
+    async def db_fail(*_: object) -> bool:
+        assert synced.is_set() and not orphan.exists()
+        raise psycopg.OperationalError("injected confirmation failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", sync_directory)
+        if fault == "unlink":
+            patch.setattr(os, "unlink", fail)
+        elif fault == "fsync":
+            patch.setattr(os, "fsync", fail)
+        else:
+            patch.setattr(artifacts, "reclaimed", db_fail)
+        with pytest.raises((OSError, psycopg.OperationalError)):
+            reconcile_seeded(seeded)
+    with psycopg.connect(seeded.admin) as conn:
+        assert conn.execute("""
+            SELECT p.prosecdef, p.proconfig, p.proowner = n.nspowner,
+                NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) WHERE grantee = 0)
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'moleculeflow' AND p.proname = 'reconcile_input'
+            """).fetchone() == (True, ["search_path=pg_catalog"], True, True)
+        assert conn.execute(
+            "SELECT u.tombstoned_at, u.reclaimed_at, a.size_bytes"
+            " FROM moleculeflow.input_uploads u JOIN moleculeflow.artifacts a"
+            " ON a.id = u.artifact_id WHERE a.id = %s",
+            (identity,),
+        ).fetchone() == (*before, 64 << 20)
+    assert orphan.exists() == (fault == "unlink")
+    with monkeypatch.context() as patch:
+        synced.clear()
+        patch.setattr(os, "fsync", sync_directory)
+        patch.setattr(artifacts, "reclaimed", confirm)
+        assert reconcile_seeded(seeded) == (0, 1)
+        assert reconcile_seeded(seeded) == (0, 0)
+    assert not orphan.exists() and (seeded.root / INPUT.hex).exists()
 
 
 def age_upload(seeded: Seeded, key: str, *, past_grace: bool) -> str:
@@ -977,9 +1196,13 @@ def test_t102_transition_credentials_enforce_writer_and_state(seeded: Seeded) ->
             else:
                 age_upload(seeded, key, past_grace=False)
                 assert conn.execute(change, finalize).fetchone() == (False,)
-                assert conn.execute(
-                    change, (TENANT, identity, "expire", None, None, None)
-                ).fetchone() == (True,)
+                with psycopg.connect(
+                    seeded.reconciler_dsn.get_secret_value()
+                ) as cleanup:
+                    assert cleanup.execute(
+                        "SELECT moleculeflow.reconcile_input(%s,%s,'expire')",
+                        (TENANT, identity),
+                    ).fetchone() == (True,)
             assert conn.execute(change, finalize).fetchone() == (False,)
             assert conn.execute(
                 change, (TENANT, identity, "reclaim", None, None, None)
@@ -1284,13 +1507,16 @@ def test_t102_upgrades_validated_001_and_rolls_back_failed_002(
                 "UPDATE moleculeflow_meta.schema_migrations SET checksum_sha256 = %s"
                 " WHERE version = 2"
             )
-            conn.execute(
-                set_checksum,
-                ("e276b139f41ceb32f6e135fc3768f5df5f88fdff4ab114745cffb92ec7de8da5",),
-            )
-            error(client.get("/readyz"), 503)
-            with pytest.raises(migrations.MigrationError, match="checksum mismatch"):
-                migrations.migrate(conn)
+            for obsolete in (
+                "e276b139f41ceb32f6e135fc3768f5df5f88fdff4ab114745cffb92ec7de8da5",
+                "16462d60c27b4e2fb0a0e98436d4567ea4e9482cede11d5eee5a7f06d2221981",
+            ):
+                conn.execute(set_checksum, (obsolete,))
+                error(client.get("/readyz"), 503)
+                with pytest.raises(
+                    migrations.MigrationError, match="checksum mismatch"
+                ):
+                    migrations.migrate(conn)
             conn.execute(set_checksum, (migrations.SUPPORTED[2][1],))
             conn.execute("DROP INDEX moleculeflow.input_uploads_expiry")
             error(client.get("/readyz"), 503)
@@ -1629,7 +1855,9 @@ def api_process(
     settings: Settings, *, max_growth_kib: int | None = None
 ) -> Iterator[httpx.Client]:
     assert settings.database_dsn and settings.artifact_root and settings.tenant_tokens
-    environment = os.environ | {
+    environment = {
+        key: os.environ[key] for key in ("HOME", "PATH") if key in os.environ
+    } | {
         "MOLECULEFLOW_DATABASE_DSN": settings.database_dsn.get_secret_value(),
         "MOLECULEFLOW_ARTIFACT_ROOT": str(settings.artifact_root),
         "MOLECULEFLOW_TENANT_TOKENS": settings.tenant_tokens.get_secret_value(),
@@ -1646,7 +1874,19 @@ def api_process(
         "global_artifact_bytes",
     ):
         environment[f"MOLECULEFLOW_{field.upper()}"] = str(getattr(settings, field))
-    with socket.socket() as listener:
+    with NamedTemporaryFile(mode="w") as password_file, socket.socket() as listener:
+        if source := os.environ.get("PGPASSFILE"):
+            roles = {
+                conninfo_to_dict(dsn.get_secret_value()).get("user")
+                for dsn in (settings.database_dsn, settings.artifact_database_dsn)
+                if dsn is not None
+            }
+            for entry in Path(source).read_text().splitlines(keepends=True):
+                fields = entry.split(":", 4)
+                if len(fields) == 5 and fields[3] in roles:
+                    password_file.write(entry)
+            password_file.flush()
+            environment["PGPASSFILE"] = password_file.name
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         child = subprocess.Popen(

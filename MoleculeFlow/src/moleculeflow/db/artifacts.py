@@ -125,24 +125,25 @@ async def reserve(
         if receipt is not None and receipt["state"] == "VERIFIED":
             await acquire_stream()
             return receipt
-        if media != MEDIA_TYPE:
-            raise SubmissionError(
-                415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported artifact type."
-            )
         reservation = Reservation(uuid4(), uuid4())
         await cursor.execute(
-            "SELECT moleculeflow.reserve_input(%s, %s, %s, %s, %s::bigint[]) AS status",
+            "SELECT moleculeflow.reserve_input(%s,%s,%s,%s,%s::bigint[],%s) AS status",
             (
                 tenant,
                 reservation.identity,
                 reservation.writer,
                 key,
                 admission_policy(config),
+                media,
             ),
         )
         result = await cursor.fetchone()
         assert result is not None
         status = result["status"]
+        if status == 415:
+            raise SubmissionError(
+                415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported artifact type."
+            )
         if status == 429:
             raise SubmissionError(
                 429, "QUOTA_EXCEEDED", "Artifact tenant limit reached."
@@ -287,9 +288,12 @@ async def prepare_cleanup(
     pool: Pool, tenant: UUID, identity: UUID
 ) -> tuple[bool, bool]:
     async with transaction(pool, write=True) as cursor:
-        marked = await transition(cursor, tenant, identity, "expire")
+        marked = await cleanup_transition(cursor, tenant, identity, "expire")
         await cursor.execute(
-            RECEIPT + " WHERE u.tenant_id = %s AND u.artifact_id = %s"
+            "SELECT 1 FROM moleculeflow.input_uploads u"
+            " JOIN moleculeflow.artifacts a"
+            " ON (a.tenant_id, a.id) = (u.tenant_id, u.artifact_id)"
+            " WHERE u.tenant_id = %s AND u.artifact_id = %s"
             " AND a.purpose = 'INPUT' AND a.storage_key = %s"
             " AND a.object_version IS NULL"
             " AND a.state = 'TOMBSTONED' AND u.tombstoned_at IS NOT NULL"
@@ -302,4 +306,14 @@ async def prepare_cleanup(
 
 async def reclaimed(pool: Pool, tenant: UUID, identity: UUID) -> bool:
     async with transaction(pool, write=True) as cursor:
-        return await transition(cursor, tenant, identity, "reclaim")
+        return await cleanup_transition(cursor, tenant, identity, "reclaim")
+
+
+async def cleanup_transition(
+    cursor: Cursor, tenant: UUID, identity: UUID, action: str
+) -> bool:
+    await cursor.execute(
+        "SELECT moleculeflow.reconcile_input(%s, %s, %s) AS changed",
+        (tenant, identity, action),
+    )
+    return (await cursor.fetchone()) == {"changed": True}

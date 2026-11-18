@@ -8,6 +8,7 @@ export MOLECULEFLOW_DB_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 export MOLECULEFLOW_READINESS_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 export MOLECULEFLOW_SUBMISSION_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 export MOLECULEFLOW_ARTIFACT_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+export MOLECULEFLOW_RECONCILER_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 export MOLECULEFLOW_DB_PORT=0 MOLECULEFLOW_TEST_COMPOSE_PROJECT="$project"
 compose=(docker compose -f deploy/compose.yaml -p "$project")
 
@@ -75,11 +76,13 @@ passfile=$(mktemp)
 printf '127.0.0.1:*:*:moleculeflow_owner:%s\n127.0.0.1:*:*:moleculeflow_readiness:%s\n127.0.0.1:*:*:moleculeflow_submission:%s\n127.0.0.1:*:*:moleculeflow_artifact:%s\n' \
     "$MOLECULEFLOW_DB_PASSWORD" "$MOLECULEFLOW_READINESS_PASSWORD" \
     "$MOLECULEFLOW_SUBMISSION_PASSWORD" "$MOLECULEFLOW_ARTIFACT_PASSWORD" >"$passfile"
+printf '127.0.0.1:*:*:moleculeflow_reconciler:%s\n' "$MOLECULEFLOW_RECONCILER_PASSWORD" >>"$passfile"
 unset PGPASSWORD
 export PGPASSFILE="$passfile"
 export MOLECULEFLOW_TEST_ADMIN_DSN="postgresql://moleculeflow_owner@127.0.0.1:$port/moleculeflow"
 export MOLECULEFLOW_TEST_READER_DSN="postgresql://moleculeflow_readiness@127.0.0.1:$port/moleculeflow"
 export MOLECULEFLOW_TEST_SUBMISSION_DSN="postgresql://moleculeflow_submission@127.0.0.1:$port/moleculeflow"
 export MOLECULEFLOW_TEST_ARTIFACT_DSN="postgresql://moleculeflow_artifact@127.0.0.1:$port/moleculeflow"
+export MOLECULEFLOW_TEST_RECONCILER_DSN="postgresql://moleculeflow_reconciler@127.0.0.1:$port/moleculeflow"
 timeout --kill-after=10s 180s uv run --no-sync pytest -s -ra \
     --junitxml=.tmp/check-results.xml "$@" | tee "$evidence/pytest.txt"

@@ -218,6 +218,12 @@ Configure the separate `MOLECULEFLOW_ARTIFACT_DATABASE_DSN` with the
 `moleculeflow_artifact` role. For an existing deployment, provision that role
 using its operator-managed password before running migration 002. For a fresh
 Compose volume, set `MOLECULEFLOW_ARTIFACT_PASSWORD` at initialization.
+Set `MOLECULEFLOW_RECONCILER_PASSWORD` for a separate reconciler login.
+Before applying migration 002 to an accepted T101 database, an operator
+with role-management authority provisions `moleculeflow_reconciler` with
+a connection limit of two and its own managed password. Use the same
+provisioning before migration if the initial Compose volume predates the
+reconciler role. Migration 002 grants the role only the cleanup permissions.
 Use the same shared settings for every API process serving the database.
 The first committed reservation pins the input size, tenant bytes, tenant
 reservations, global reservations, global bytes, writer timeout and cleanup
@@ -245,8 +251,31 @@ artifact connections alongside the existing two submission connections.
 | `ARTIFACT_TIMEOUT_SECONDS` | 120 |
 | `ARTIFACT_CLEANUP_GRACE_SECONDS` | 86400 |
 
-Run `uv run --no-sync python -m src.moleculeflow.artifacts.reconcile` with
-the artifact database and root settings to process one bounded batch.
+Launch each process with an explicit environment. The readiness-only
+command above receives its read-only DSN. A submission-only launch passes
+the submission DSN, tenant tokens and root. To enable tenant artifact HTTP
+routes, add only the artifact DSN to the submission environment.
+
+```bash
+env -i HOME="$HOME" PATH="$PATH" \
+    MOLECULEFLOW_DATABASE_DSN="$MOLECULEFLOW_DATABASE_DSN" \
+    MOLECULEFLOW_ARTIFACT_DATABASE_DSN="$MOLECULEFLOW_ARTIFACT_DATABASE_DSN" \
+    MOLECULEFLOW_TENANT_TOKENS="$MOLECULEFLOW_TENANT_TOKENS" \
+    MOLECULEFLOW_ARTIFACT_ROOT="$MOLECULEFLOW_ARTIFACT_ROOT" \
+    uv run --no-sync uvicorn moleculeflow.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Pass the operator-managed `MOLECULEFLOW_RECONCILER_DATABASE_DSN` only to
+the bounded cleanup command. Keep the reconciler password and any credential
+file readable only by the operator and reconciler process. With no reconciler
+DSN, the command exits with a configuration error.
+
+```bash
+env -i HOME="$HOME" PATH="$PATH" \
+    MOLECULEFLOW_RECONCILER_DATABASE_DSN="$MOLECULEFLOW_RECONCILER_DATABASE_DSN" \
+    MOLECULEFLOW_ARTIFACT_ROOT="$MOLECULEFLOW_ARTIFACT_ROOT" \
+    uv run --no-sync python -m src.moleculeflow.artifacts.reconcile
+```
 
 For disposable databases created from the obsolete pre-merge migration 002,
 recreate the database and its test artifact root together. For a retained

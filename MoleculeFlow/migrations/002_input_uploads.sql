@@ -43,7 +43,8 @@ CREATE TABLE moleculeflow.input_admission_policy (
 );
 
 CREATE FUNCTION moleculeflow.reserve_input(
-    owner_id uuid, identity uuid, writer uuid, request_key text, policy bigint[]
+    owner_id uuid, identity uuid, writer uuid, request_key text, policy bigint[],
+    media text DEFAULT 'application/octet-stream'
 ) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE
     tenant_limit bigint;
@@ -68,6 +69,7 @@ BEGIN
         OR (prior.state = 'RESERVED' AND prior.writer_deadline > instant) THEN
         RETURN 409;
     END IF;
+    IF media IS DISTINCT FROM 'application/octet-stream' THEN RETURN 415; END IF;
     SELECT limits INTO configured FROM moleculeflow.input_admission_policy
         WHERE singleton;
     IF FOUND AND configured IS DISTINCT FROM policy THEN RETURN 503; END IF;
@@ -132,38 +134,61 @@ BEGIN
         OR EXISTS (SELECT 1 FROM moleculeflow.job_inputs
             WHERE tenant_id = owner_id AND artifact_id = identity) THEN RETURN false; END IF;
     instant := clock_timestamp();
-    IF action = 'reclaim' THEN
-        IF item.state <> 'TOMBSTONED' OR item.tombstoned_at IS NULL
-            OR item.reclaim_after > instant THEN RETURN false; END IF;
-        UPDATE moleculeflow.input_uploads SET reclaimed_at = instant WHERE artifact_id = identity;
-        RETURN true;
-    END IF;
     IF item.state <> 'RESERVED' OR item.superseded_at IS NOT NULL
         OR item.tombstoned_at IS NOT NULL THEN RETURN false; END IF;
-    IF action = 'expire' THEN
-        IF item.writer_deadline > instant THEN RETURN false; END IF;
+    IF writer IS DISTINCT FROM item.writer_token THEN RETURN false; END IF;
+    IF action = 'abandon' THEN
+        IF item.staging_started_at IS NOT NULL THEN RETURN false; END IF;
     ELSE
-        IF writer IS DISTINCT FROM item.writer_token THEN RETURN false; END IF;
-        IF action = 'abandon' THEN
-            IF item.staging_started_at IS NOT NULL THEN RETURN false; END IF;
-        ELSE
-            IF NOT owner_active OR item.writer_deadline <= instant THEN RETURN false; END IF;
-            IF action = 'stage' AND item.staging_started_at IS NULL THEN
-                UPDATE moleculeflow.input_uploads SET staging_started_at = instant
-                    WHERE artifact_id = identity;
-                RETURN true;
-            ELSIF action = 'finalize' AND item.staging_started_at IS NOT NULL
-                AND bytes BETWEEN 0 AND item.size_bytes AND digest ~ '^[a-f0-9]{64}$' THEN
-                UPDATE moleculeflow.artifacts SET state = 'VERIFIED', size_bytes = bytes,
-                    sha256 = digest, verified_at = instant WHERE id = identity;
-                RETURN true;
-            END IF;
-            RETURN false;
+        IF NOT owner_active OR item.writer_deadline <= instant THEN RETURN false; END IF;
+        IF action = 'stage' AND item.staging_started_at IS NULL THEN
+            UPDATE moleculeflow.input_uploads SET staging_started_at = instant
+                WHERE artifact_id = identity;
+            RETURN true;
+        ELSIF action = 'finalize' AND item.staging_started_at IS NOT NULL
+            AND bytes BETWEEN 0 AND item.size_bytes AND digest ~ '^[a-f0-9]{64}$' THEN
+            UPDATE moleculeflow.artifacts SET state = 'VERIFIED', size_bytes = bytes,
+                sha256 = digest, verified_at = instant WHERE id = identity;
+            RETURN true;
         END IF;
+        RETURN false;
     END IF;
     UPDATE moleculeflow.artifacts SET state = 'TOMBSTONED' WHERE id = identity;
     UPDATE moleculeflow.input_uploads SET tombstoned_at = instant,
         abandoned_at = CASE WHEN action = 'abandon' THEN instant END WHERE artifact_id = identity;
+    RETURN true;
+END
+$$;
+
+CREATE FUNCTION moleculeflow.reconcile_input(owner_id uuid, identity uuid, action text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    item record;
+    instant timestamptz;
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(5579797646051470437);
+    PERFORM pg_advisory_xact_lock(5579797645480850481);
+    PERFORM 1 FROM moleculeflow.tenants WHERE id = owner_id FOR NO KEY UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    SELECT a.state, u.* INTO item FROM moleculeflow.artifacts a
+        JOIN moleculeflow.input_uploads u ON (u.tenant_id, u.artifact_id) = (a.tenant_id, a.id)
+        WHERE a.tenant_id = owner_id AND a.id = identity AND a.purpose = 'INPUT'
+            AND a.storage_key = replace(identity::text, '-', '') AND a.object_version IS NULL
+        FOR UPDATE OF a, u;
+    IF NOT FOUND OR item.reclaimed_at IS NOT NULL OR item.abandoned_at IS NOT NULL
+        OR EXISTS (SELECT 1 FROM moleculeflow.job_inputs
+            WHERE tenant_id = owner_id AND artifact_id = identity) THEN RETURN false; END IF;
+    instant := clock_timestamp();
+    IF action = 'expire' AND item.state = 'RESERVED' AND item.superseded_at IS NULL
+        AND item.tombstoned_at IS NULL AND item.writer_deadline <= instant THEN
+        UPDATE moleculeflow.artifacts SET state = 'TOMBSTONED' WHERE id = identity;
+        UPDATE moleculeflow.input_uploads SET tombstoned_at = instant WHERE artifact_id = identity;
+    ELSIF action = 'reclaim' AND item.state = 'TOMBSTONED'
+        AND item.tombstoned_at IS NOT NULL AND item.reclaim_after <= instant THEN
+        UPDATE moleculeflow.input_uploads SET reclaimed_at = instant WHERE artifact_id = identity;
+    ELSE
+        RETURN false;
+    END IF;
     RETURN true;
 END
 $$;
@@ -176,7 +201,17 @@ GRANT SELECT (artifact_id, tenant_id, endpoint_major, key, writer_deadline, recl
     ON moleculeflow.input_uploads TO moleculeflow_artifact;
 GRANT SELECT (id, active) ON moleculeflow.tenants TO moleculeflow_artifact;
 GRANT SELECT (tenant_id, artifact_id) ON moleculeflow.job_inputs TO moleculeflow_artifact;
-REVOKE ALL ON FUNCTION moleculeflow.reserve_input(uuid, uuid, uuid, text, bigint[]),
-    moleculeflow.transition_input(uuid, uuid, text, uuid, bigint, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION moleculeflow.reserve_input(uuid, uuid, uuid, text, bigint[]),
+REVOKE ALL ON FUNCTION moleculeflow.reserve_input(uuid, uuid, uuid, text, bigint[], text),
+    moleculeflow.transition_input(uuid, uuid, text, uuid, bigint, text),
+    moleculeflow.reconcile_input(uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION moleculeflow.reserve_input(uuid, uuid, uuid, text, bigint[], text),
     moleculeflow.transition_input(uuid, uuid, text, uuid, bigint, text) TO moleculeflow_artifact;
+
+GRANT USAGE ON SCHEMA moleculeflow, moleculeflow_meta TO moleculeflow_reconciler;
+GRANT SELECT ON moleculeflow_meta.schema_migrations TO moleculeflow_reconciler;
+GRANT SELECT (id, tenant_id, purpose, state, storage_key, object_version)
+    ON moleculeflow.artifacts TO moleculeflow_reconciler;
+GRANT SELECT (artifact_id, tenant_id, writer_deadline, reclaim_after,
+    tombstoned_at, reclaimed_at, abandoned_at) ON moleculeflow.input_uploads TO moleculeflow_reconciler;
+GRANT SELECT (tenant_id, artifact_id) ON moleculeflow.job_inputs TO moleculeflow_reconciler;
+GRANT EXECUTE ON FUNCTION moleculeflow.reconcile_input(uuid, uuid, text) TO moleculeflow_reconciler;

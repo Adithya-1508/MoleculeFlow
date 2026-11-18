@@ -16,6 +16,7 @@ class Settings(BaseModel):
     database_dsn: SecretStr | None = Field(default=None, min_length=1)
     artifact_root: Path | None = None
     artifact_database_dsn: SecretStr | None = Field(default=None, min_length=1)
+    reconciler_database_dsn: SecretStr | None = Field(default=None, min_length=1)
     max_input_bytes: int = Field(default=64 << 20, ge=1, le=64 << 20)
     tenant_artifact_bytes: int = Field(default=512 << 20, ge=0, le=64 << 30)
     tenant_upload_reservations: int = Field(default=2, ge=1, le=64)

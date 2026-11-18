@@ -34,11 +34,11 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
 
 async def main() -> int:
     config = Settings.from_env()
-    if config.artifact_database_dsn is None or config.artifact_root is None:
-        print("Configure the artifact database and Linux-local storage root.")
+    if config.reconciler_database_dsn is None or config.artifact_root is None:
+        print("Configure the reconciler database and Linux-local storage root.")
         return 1
     try:
-        async with database_pool(config.artifact_database_dsn) as pool:
+        async with database_pool(config.reconciler_database_dsn) as pool:
             async with asyncio.timeout(config.artifact_timeout_seconds):
                 tombstoned, reclaimed = await reconcile(pool, config.artifact_root)
     except (*DEPENDENCY_ERRORS, SubmissionError) as error:

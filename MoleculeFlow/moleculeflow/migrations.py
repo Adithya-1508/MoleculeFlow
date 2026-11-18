@@ -16,7 +16,7 @@ INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
-    (2, "16462d60c27b4e2fb0a0e98436d4567ea4e9482cede11d5eee5a7f06d2221981"),
+    (2, "ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -103,7 +103,7 @@ READ_LIFECYCLE = """
 """
 LIFECYCLE_STRUCTURE = "448607eced57f60ca4fbfc8f36f265679b31f40aa4d834b6dce37bdc34c26cc8"
 INPUT_UPLOADS_STRUCTURE = (
-    "ed24bd507d5a3deae9e2510161c0122b5f4f8a52d1b6ddee334355fb31fd9b94"
+    "fc4e1ae381b84e14ec2298dd8255d2a34539b4b930a995dc68541a640d96ead0"
 )
 READ_STRUCTURE = """
     SELECT c.relkind, c.relpersistence,

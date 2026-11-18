@@ -39,7 +39,10 @@ A completed tenant and v1 upload key binds digest, size, and normalized
 artifact media type. Identical replay streams and hashes its body and returns
 200 with the original metadata, even at storage quota. A different identity
 returns 409, including a syntactically valid media type outside the allowlist.
-A malformed header still fails validation. An active writer returns 409.
+A malformed header still fails validation. An active writer returns 409 even
+when a well-formed media type falls outside the new-upload allowlist. The
+database evaluates the receipt and writer deadline under the admission locks
+before applying that allowlist to a new or expired key.
 After its deadline a retry can create a new reservation under a fresh identity
 while the old reservation remains charged. Its old writer cannot verify.
 Committed metadata and the receipt survive response loss and restart.
@@ -74,7 +77,12 @@ The artifact credential can execute guarded reservation and transition
 routines. The routines enforce ownership, state, writer token, expiry and
 reserved size. The credential has read access to the metadata it needs and
 no direct artifact or receipt writes. Worker-side filesystem publication
-and deletion remain the service's responsibility. Every API mutation checks
+remains the upload service's responsibility. Only the dedicated reconciler
+credential and database owner can expire and confirm physical cleanup through
+the reconciliation routine. The reconciler deletes the exact paths and fsyncs
+their directory before confirming reclamation. PostgreSQL enforces receipt
+eligibility and trusts the reconciler to perform that filesystem work.
+Every API mutation checks
 the current migration ledger and catalog under the shared migration lock.
 
 API filesystem calls run in a bounded worker pool. The request deadline

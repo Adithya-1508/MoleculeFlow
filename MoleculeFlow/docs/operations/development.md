@@ -86,35 +86,38 @@ space on the physical Windows volume. Install the locked Python environment
 with the T001 commands above. The pinned Compose image targets Linux amd64.
 
 For a persistent local development database, create a private `.env` from
-`.env.example` and fill both password fields with independent random hex
-strings (for example, generate each with `openssl rand -hex 24`). Reuse the
-same credentials with the same volume. Compose binds PostgreSQL to loopback.
+`.env.example`. Set independent random hex passwords for the owner and
+readiness roles and a separate password if enabling the submission login.
+Generate each with `openssl rand -hex 24`. Reuse the same credentials with
+the same volume. Compose binds PostgreSQL to loopback.
 The image provisions `moleculeflow_owner` as the local administration and
 migration role. The app uses the separate `moleculeflow_readiness` login
 with read access to the application ledger. Keep the owner DSN out of the
 API process environment.
 
 ```bash
-set -a
-. ./.env
-set +a
 docker compose -f deploy/compose.yaml config --quiet
 docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 45 postgres
-export MOLECULEFLOW_DATABASE_DSN="postgresql://moleculeflow_readiness:${MOLECULEFLOW_READINESS_PASSWORD}@127.0.0.1:${MOLECULEFLOW_DB_PORT}/moleculeflow"
-env -u MOLECULEFLOW_DB_PASSWORD -u MOLECULEFLOW_READINESS_PASSWORD \
-    uv run --no-sync uvicorn moleculeflow.api:create_app --factory --host 127.0.0.1 --port 8000
+(
+    . ./.env
+    env -i HOME="$HOME" PATH="$PATH" \
+        MOLECULEFLOW_DATABASE_DSN="postgresql://moleculeflow_readiness:${MOLECULEFLOW_READINESS_PASSWORD}@127.0.0.1:${MOLECULEFLOW_DB_PORT}/moleculeflow" \
+        uv run --no-sync uvicorn moleculeflow.api:create_app --factory --host 127.0.0.1 --port 8000
+)
 ```
 
-In a second shell load the same `.env` and run the checks and migration:
+In a second shell, run the checks and migration. Both launch commands load
+credentials in a subshell and pass only the DSN for their respective role.
 
 ```bash
-set -a
-. ./.env
-set +a
 curl -i http://127.0.0.1:8000/healthz
 curl -i http://127.0.0.1:8000/readyz
-MOLECULEFLOW_MIGRATION_DSN="postgresql://moleculeflow_owner:${MOLECULEFLOW_DB_PASSWORD}@127.0.0.1:${MOLECULEFLOW_DB_PORT}/moleculeflow" \
-    uv run --no-sync python -m moleculeflow.migrations
+(
+    . ./.env
+    env -i HOME="$HOME" PATH="$PATH" \
+        MOLECULEFLOW_MIGRATION_DSN="postgresql://moleculeflow_owner:${MOLECULEFLOW_DB_PASSWORD}@127.0.0.1:${MOLECULEFLOW_DB_PORT}/moleculeflow" \
+        uv run --no-sync python -m moleculeflow.migrations
+)
 curl --fail-with-body http://127.0.0.1:8000/readyz
 ```
 
@@ -124,8 +127,9 @@ command can be rerun against an exact ledger. The migrator waits up to 10
 seconds for a lock and limits statements to 12 seconds. A conflicting or
 untracked ledger requires operator diagnosis and an explicit repair or
 restore from a known good backup. For an existing compatible database,
-provision the readiness role before running the migration. Set
-`MOLECULEFLOW_ARTIFACT_ROOT` if the deployment uses a local artifact directory.
+provision the readiness role before running the migration. If the deployment
+uses a local artifact directory, pass `MOLECULEFLOW_ARTIFACT_ROOT` as an
+explicit assignment in the readiness `env -i` command.
 Readiness then checks that the directory exists and the process has read,
 write and traverse access. Connection acquisition is bounded to one second.
 Readiness uses a nonblocking shared migration lock and an overall two-second

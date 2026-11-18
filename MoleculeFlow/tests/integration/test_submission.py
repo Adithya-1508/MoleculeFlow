@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import socket
@@ -9,9 +10,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from threading import Event
+from queue import Queue
+from threading import Barrier, Event
 from time import monotonic
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -28,6 +32,8 @@ from starlette.types import Message, Receive, Scope, Send
 from moleculeflow import migrations
 from moleculeflow.api import create_app
 from moleculeflow.settings import Settings
+from src.moleculeflow.api import jobs
+from src.moleculeflow.db import submission
 
 pytestmark = pytest.mark.m1
 TENANT = UUID("10000000-0000-4000-8000-000000000001")
@@ -289,10 +295,125 @@ def test_boundaries_and_canonical_http_defaults(seeded: Seeded) -> None:
     assert seeded.counts() == (2, 2, 2, 2)
 
 
-@pytest.mark.parametrize("same_key", [True, False])
-def test_concurrent_submissions_are_serialized(seeded: Seeded, same_key: bool) -> None:
+@pytest.mark.parametrize(
+    ("limit", "status", "code"),
+    [("tenant", 429, "QUOTA_EXCEEDED"), ("global", 503, "CAPACITY_UNAVAILABLE")],
+)
+def test_exhausted_admission_skips_verification(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch, limit: str, status: int, code: str
+) -> None:
+    slots = asyncio.Semaphore(2)
+    acquire = Mock(wraps=slots.acquire)
+    verify = Mock(wraps=submission.verify_local_inputs)
+    monkeypatch.setattr(slots, "acquire", acquire)
+    monkeypatch.setattr(
+        jobs,
+        "asyncio",
+        SimpleNamespace(Semaphore=lambda _: slots, timeout=asyncio.timeout),
+    )
+    monkeypatch.setattr(submission, "verify_local_inputs", verify)
+    with TestClient(create_app(seeded.settings)) as client:
+        first = submit(client, seeded)
+        assert first.status_code == 201, first.text
+        if limit == "global":
+            monkeypatch.setattr(submission, "GLOBAL_JOB_LIMIT", 1)
+        else:
+            with psycopg.connect(seeded.admin) as conn:
+                conn.execute(
+                    "UPDATE moleculeflow.tenants SET max_outstanding_jobs=1 "
+                    "WHERE id=%s",
+                    (TENANT,),
+                )
+        acquire.reset_mock()
+        verify.reset_mock()
+        error(submit(client, seeded, key="new"), status, code)
+        replay = submit(client, seeded)
+        assert replay.status_code == 200 and replay.json() == first.json()
+        error(submit(client, seeded, seed=1), 409, "IDEMPOTENCY_CONFLICT")
+        calls = (acquire.call_count, verify.call_count)
+        print(
+            f"{limit} exhaustion returned {status}; "
+            f"slot acquisitions/verifications={calls}"
+        )
+        assert calls == (0, 0)
+    assert seeded.counts() == (1, 1, 1, 1)
+
+
+def test_exhausted_tenant_leaves_verification_available(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eligible_input = seeded.artifact(uuid4(), OTHER)
+    with psycopg.connect(seeded.admin) as conn:
+        conn.execute(
+            "UPDATE moleculeflow.tenants SET max_outstanding_jobs=0 WHERE id=%s",
+            (TENANT,),
+        )
+    verify = submission.verify_local_inputs
+    progress: Queue[str] = Queue()
+    release = Event()
+
+    def observe(
+        root: Path | None, artifacts: list[dict[str, Any]], timeout: int
+    ) -> None:
+        if artifacts[0]["tenant_id"] == TENANT:
+            progress.put("entered verification")
+            assert release.wait(10)
+        verify(root, artifacts, timeout)
+
+    monkeypatch.setattr(submission, "verify_local_inputs", observe)
+    with (
+        TestClient(create_app(seeded.settings)) as client,
+        ThreadPoolExecutor(max_workers=3) as executor,
+    ):
+
+        def exhausted(key: str) -> httpx.Response:
+            response = submit(client, seeded, key=key)
+            progress.put(f"returned {response.status_code}")
+            return response
+
+        exhausted_requests = [executor.submit(exhausted, key) for key in ("one", "two")]
+        try:
+            stages = [progress.get(timeout=6) for _ in exhausted_requests]
+            print(f"exhausted tenant request progress: {stages}")
+            assert stages == ["returned 429", "returned 429"]
+            eligible = executor.submit(
+                submit, client, seeded, token=OTHER_TOKEN, inputs=[eligible_input]
+            ).result(timeout=6)
+            assert eligible.status_code == 201, eligible.text
+        finally:
+            release.set()
+        for request in exhausted_requests:
+            error(request.result(timeout=6), 429, "QUOTA_EXCEEDED")
+    assert seeded.counts() == (1, 1, 1, 1)
+
+
+@pytest.mark.parametrize("case", ["replay", "tenant", "global"])
+def test_concurrent_submissions_are_serialized(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    tokens = (TOKEN, TOKEN)
+    lock_ids = [TENANT]
+    second_changes = {}
+    if case == "global":
+        monkeypatch.setattr(submission, "GLOBAL_JOB_LIMIT", 1)
+        tokens = (TOKEN, OTHER_TOKEN)
+        lock_ids.append(OTHER)
+        second_changes["inputs"] = [seeded.artifact(uuid4(), OTHER)]
+
+    both_prepared = Barrier(2, timeout=6)
+    verify = submission.verify_local_inputs
+
+    def wait_for_both(
+        root: Path | None, artifacts: list[dict[str, Any]], timeout: int
+    ) -> None:
+        # Both preliminary transactions must finish before either write can start.
+        both_prepared.wait()
+        verify(root, artifacts, timeout)
+
+    monkeypatch.setattr(submission, "verify_local_inputs", wait_for_both)
     with psycopg.connect(seeded.admin, autocommit=True, connect_timeout=3) as observer:
-        observer.execute("UPDATE moleculeflow.tenants SET max_outstanding_jobs=1")
+        if case != "global":
+            observer.execute("UPDATE moleculeflow.tenants SET max_outstanding_jobs=1")
         assert seeded.settings.database_dsn is not None
         writer = seeded.settings.database_dsn.get_secret_value()
         name = f"t101-{uuid4().hex}"
@@ -308,12 +429,18 @@ def test_concurrent_submissions_are_serialized(seeded: Seeded, same_key: bool) -
             with observer.transaction():
                 blocker = observer.info.backend_pid
                 observer.execute(
-                    "SELECT id FROM moleculeflow.tenants WHERE id=%s FOR UPDATE",
-                    (TENANT,),
+                    "SELECT id FROM moleculeflow.tenants WHERE id=ANY(%s) "
+                    "ORDER BY id FOR UPDATE",
+                    (lock_ids,),
                 )
-                one = executor.submit(submit, client, seeded, "one")
+                one = executor.submit(submit, client, seeded, "one", tokens[0])
                 two = executor.submit(
-                    submit, client, seeded, "one" if same_key else "two"
+                    submit,
+                    client,
+                    seeded,
+                    "one" if case == "replay" else "two",
+                    tokens[1],
+                    **second_changes,
                 )
                 deadline = monotonic() + 5
                 while monotonic() < deadline:
@@ -336,15 +463,19 @@ def test_concurrent_submissions_are_serialized(seeded: Seeded, same_key: bool) -
                 (one.result(timeout=10), two.result(timeout=10)),
                 key=lambda r: r.status_code,
             )
-    if same_key:
+    if case == "replay":
         assert [r.status_code for r in responses] == [200, 201]
         assert responses[0].json() == responses[1].json()
     else:
         assert responses[0].status_code == 201
-        error(responses[1], 429, "QUOTA_EXCEEDED")
+        if case == "global":
+            error(responses[1], 503, "CAPACITY_UNAVAILABLE")
+        else:
+            error(responses[1], 429, "QUOTA_EXCEEDED")
     assert seeded.counts() == (1, 1, 1, 1)
     print(
-        f"HTTP {[r.status_code for r in responses]}; "
+        f"{case} race after both reached verification: HTTP "
+        f"{[r.status_code for r in responses]}; "
         f"jobs/inputs/keys/events={seeded.counts()}"
     )
 

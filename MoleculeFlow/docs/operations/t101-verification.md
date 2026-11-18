@@ -25,7 +25,7 @@ submission digest
 
 ## Local verification
 
-Final implementation revision b546a899d5b67a6770a5573598c4af6f8f7a1607
+Initial implementation revision b546a899d5b67a6770a5573598c4af6f8f7a1607
 ran from a Git archive on the Ubuntu 24.04 WSL2 Linux filesystem. It used
 CPython 3.12.13, uv 0.11.17 and pinned PostgreSQL 17.12.
 
@@ -78,6 +78,71 @@ PostgreSQL diagnostics. The [automatic Gemini review](https://github.com/Adithya
 failed on a 120-second inference connection timeout before producing findings.
 PR-Agent remains advisory. See [PR #7](https://github.com/Adithya-1508/MoleculeFlow/pull/7)
 for the final head checks.
+
+## Independent review remediation
+
+Reviewed head 88d7b56a595e4385fa8cc3336475995f074d8702.
+
+**Early admission quota enforcement.** The pre-fix PostgreSQL run exited
+1 with three expected failures and four passing tests. A new key at the
+tenant limit returned 429 and a new key at the global limit returned 503.
+Each request acquired one shared verification slot and called the byte
+verifier once. Two quota-exhausted requests also entered verification
+together under test-controlled coordination.
+
+The corrected path resolves replay and conflict first. Both database
+transactions apply the same tenant and global capacity check. The final
+transaction holds the tenant and global admission locks for its
+authoritative recheck. Preliminary work exits its transaction before hashing.
+In the corrected targeted run, all seven cases passed. Tenant and global
+exhaustion both made zero slot acquisitions and verifier calls. Exact replay
+returned 200 and changed reuse returned 409 even at capacity. An eligible
+tenant returned 201 while the exhausted tenant's verification gate remained
+closed. Barriers brought both contenders to verification before either
+could persist. The replay, tenant-capacity and cross-tenant global-capacity
+races returned [200, 201], [201, 429] and [201, 503] respectively. Each race
+left one job, one input, one key and one initial event.
+
+**Readiness credential isolation.** The synthetic probe ran both launch
+blocks from the development guide. Before the correction it exited 1 and
+reported the submission password variable in the readiness child and raw
+database password variables in the migration child. The guide now loads
+private values in subshells and launches each child with an allowlisted
+environment and its intended DSN. The same network-disabled probe exited 0
+for both corrected commands. It checked synthetic values and printed only
+the role and variable names.
+
+The targeted commands were `& ./.tmp/run-t101-docker.ps1 -Phase red`
+and `& ./.tmp/run-t101-docker.ps1 -Phase green`. Each selected the seven
+quota, concurrency and original-resolution cases. Local JUnit and command
+output are under `.tmp/t101-docker-red-9089a1df/` and
+`.tmp/t101-docker-green-69c6dc4f/`.
+
+The full locked run used `& ./.tmp/run-t101-docker.ps1 -Phase full`.
+Because the Ubuntu command endpoint timed out, the run used an isolated
+Linux runner on the same Docker Desktop WSL2 engine. It used a real
+PostgreSQL 17.12 Compose service and restarted that container for the
+restart cases. The repository harness and GitHub Actions configuration
+were preserved.
+
+| Command | Exit | Result |
+|---|---:|---|
+| `uv sync --locked --all-groups --no-python-downloads --python /usr/local/bin/python3.12` | 0 | CPython 3.12.13, uv 0.11.17, 51 installed packages checked |
+| `uv run --no-sync ruff check .` | 0 | Lint passed |
+| `uv run --no-sync ruff format --check moleculeflow src scripts tests` | 0 | 13 files formatted |
+| `uv run --no-sync mypy` | 0 | 12 source files passed |
+| `uv run --no-sync python scripts/validate_contracts.py` | 0 | Canonical contracts, examples, links and traceability passed |
+| `timeout --kill-after=10s 180s uv run --no-sync pytest -s -ra --junitxml=/evidence/check-results.xml` | 0 | 89 passed in 88.70 s, including 66 M0 and 23 T101 cases |
+
+Rollback, replay and restart passed in the full run. Docker Engine 29.1.3
+reported two CPUs and 3,051,089,920 bytes under the 3 GiB WSL2 cap.
+PostgreSQL was capped at 512 MiB and the disposable runner at 768 MiB.
+Their sampled maxima were 49.83 MiB across 46 samples and 263 MiB across
+44 samples respectively. The separate maxima sum to 312.83 MiB under the
+2 GiB service budget. The runner measurement includes both the pytest process
+and the API processes launched for restart testing. Windows reported
+176,405,266,432 free bytes at readback. See
+`.tmp/t101-docker-full-e46dedc3/` for the local JUnit, commands and samples.
 
 ## Acceptance boundary
 

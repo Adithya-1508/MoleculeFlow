@@ -120,24 +120,24 @@ async def prepare(
             )
         return response_job(replay)
 
-    # The final transaction holds both quota gates before locking model or inputs.
+    # Only the final transaction serializes global capacity with other writers.
     if lock_inputs:
         await cursor.execute(
             "SELECT pg_advisory_xact_lock(%s)", (GLOBAL_ADMISSION_LOCK,)
         )
-        await cursor.execute(
-            """
-            SELECT count(*) AS total, count(*) FILTER (WHERE tenant_id = %s) AS tenant
-            FROM moleculeflow.jobs WHERE terminal_at IS NULL
-            """,
-            (tenant,),
-        )
-        counts = await cursor.fetchone()
-        assert counts is not None
-        if counts["tenant"] >= admission["max_outstanding_jobs"]:
-            raise SubmissionError(429, "QUOTA_EXCEEDED", "Tenant job quota reached.")
-        if counts["total"] >= GLOBAL_JOB_LIMIT:
-            raise SubmissionError(503, "CAPACITY_UNAVAILABLE", "Job admission is full.")
+    await cursor.execute(
+        """
+        SELECT count(*) AS total, count(*) FILTER (WHERE tenant_id = %s) AS tenant
+        FROM moleculeflow.jobs WHERE terminal_at IS NULL
+        """,
+        (tenant,),
+    )
+    counts = await cursor.fetchone()
+    assert counts is not None
+    if counts["tenant"] >= admission["max_outstanding_jobs"]:
+        raise SubmissionError(429, "QUOTA_EXCEEDED", "Tenant job quota reached.")
+    if counts["total"] >= GLOBAL_JOB_LIMIT:
+        raise SubmissionError(503, "CAPACITY_UNAVAILABLE", "Job admission is full.")
 
     model_query = (
         "SELECT * FROM moleculeflow.lock_model(%s)"

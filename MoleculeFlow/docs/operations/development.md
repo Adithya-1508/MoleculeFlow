@@ -208,9 +208,10 @@ bash scripts/verify_postgres.sh
 Use a dedicated service-owned Linux-local artifact root with hard links,
 directory locks and directory fsync. Mount the same root into every local API
 process and the reconciler. Keep 10 GiB free on the physical host. The
-mount-level check requires 10 GiB plus the full configured global budget
-free to cover reservations that may still write. For a WSL2 or Docker virtual
-disk, check the physical host separately. See
+upload check requires 10 GiB plus the charged sizes of unreclaimed
+reservations. Published bytes already occupy filesystem blocks. Readiness
+checks room for one maximum-sized input above the floor. For a WSL2 or Docker
+virtual disk, check the physical host separately. See
 [ADR 0003](../adr/0003-input-artifacts.md) for the durability envelope.
 
 Configure the separate `MOLECULEFLOW_ARTIFACT_DATABASE_DSN` with the

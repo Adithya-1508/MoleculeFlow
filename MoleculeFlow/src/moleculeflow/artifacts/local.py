@@ -83,10 +83,10 @@ def directory(root: Path, *, exclusive: bool | None = None) -> Iterator[int]:
         os.close(fd)
 
 
-def require_headroom(root_fd: int, storage_budget: int) -> None:
+def require_headroom(root_fd: int, pending_bytes: int) -> None:
     stats = os.fstatvfs(root_fd)
     # Account for reservations that have committed but have yet to consume blocks.
-    if stats.f_bavail * stats.f_frsize < DISK_HEADROOM + storage_budget:
+    if stats.f_bavail * stats.f_frsize < DISK_HEADROOM + pending_bytes:
         raise OSError("artifact volume is below safe disk headroom")
 
 

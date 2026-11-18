@@ -60,6 +60,9 @@ and filesystems without these guarantees are outside this envelope.
 The global artifact admission lock precedes the tenant and artifact locks.
 Reserve the full effective input bound in PostgreSQL before accepting bytes
 and charge verified actual sizes, reservations, and unreclaimed tombstones.
+Before writing, check available filesystem space against the 10 GiB floor
+plus all outstanding reservation charges. Each later writer sees earlier
+reservations or their already-published bytes on the filesystem.
 Publish using a temporary file and an atomic no-clobber hard link. The staging
 and final names refer to the same inode during publication. Fsync file and
 directory before the transaction records verified metadata. The finalizer

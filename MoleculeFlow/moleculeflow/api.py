@@ -28,9 +28,9 @@ def artifact_directory_available(path: Path) -> bool:
     return path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
 
 
-def check_upload_directory(path: Path, budget: int) -> None:
+def check_upload_directory(path: Path, input_limit: int) -> None:
     with local.directory(path) as fd:
-        local.require_headroom(fd, budget)
+        local.require_headroom(fd, input_limit)
 
 
 def database_pool(secret: SecretStr) -> Pool:
@@ -123,7 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await asyncio.to_thread(
                         check_upload_directory,
                         config.artifact_root,
-                        config.global_artifact_bytes,
+                        config.max_input_bytes,
                     )
                     async with artifacts.transaction(artifact_pool) as cursor:
                         await cursor.execute(

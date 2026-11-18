@@ -16,6 +16,7 @@ docker version --format 'Docker engine {{.Server.Version}} on {{.Server.Os}}/{{.
 docker compose version
 docker info --format 'docker CPUs={{.NCPU}} memory_bytes={{.MemTotal}} cgroup={{.CgroupVersion}}'
 free -m
+df -B1 -T /tmp | tee "$evidence/artifact-filesystem.txt"
 if docker volume inspect "${project}_postgres_data" >/dev/null 2>&1; then
     printf 'Refusing to reuse existing volume %s\n' "${project}_postgres_data" >&2
     exit 1

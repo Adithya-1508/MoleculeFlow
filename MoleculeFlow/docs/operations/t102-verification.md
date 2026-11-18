@@ -40,16 +40,30 @@ against its retained volume.
 | `uv run --no-sync ruff format --check moleculeflow src scripts tests` | 0 | 17 files formatted |
 | `uv run --no-sync mypy` | 0 | 16 source files passed |
 | `uv run --no-sync python scripts/validate_contracts.py` | 0 | Canonical contracts, examples, links, traceability and upstream integrity passed |
-| `timeout --kill-after=10s 180s uv run --no-sync pytest -s -ra --junitxml=/evidence/check-results.xml` | 0 | 123 passed in 85.56 s, including 89 accepted regressions and 34 new T102 cases |
+| `timeout --kill-after=10s 180s uv run --no-sync pytest -s -ra --junitxml=/evidence/check-results.xml` | 0 | 125 passed in 74.99 s, including 89 accepted regressions and 36 new T102 cases |
 | `git diff --exit-code origin/main -- migrations/000_bootstrap.sql migrations/001_lifecycle.sql` | 0 | Accepted SQL files are byte-identical |
 
 The runner's Linux-local test path reported OverlayFS. Windows reported
-167,608,045,568 free physical-volume bytes. The maximum sampled PostgreSQL
-memory was 55.54 MiB across 39 samples. The runner peaked at 273.10 MiB
-across 38 samples. Their separate maxima sum to 328.64 MiB under the
+167,095,857,152 free physical-volume bytes. The maximum sampled PostgreSQL
+memory was 53.64 MiB across 33 samples. The runner peaked at 268 MiB
+across 32 samples. Their separate maxima sum to 321.64 MiB under the
 2 GiB budget. A live API streamed 67,108,864 bytes in each direction with
-peak RSS of 68,884 KiB, up 8,368 KiB from readiness. The sample log,
-command log and JUnit report are under `.tmp/t102-docker-full-e7d8ec21/`.
+peak RSS of 69,140 KiB, up 8,388 KiB from readiness. The sample log,
+command log and JUnit report are under `.tmp/t102-docker-full-836dc50e/`.
+
+## Remote findings
+
+The [initial deterministic run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44319712171)
+failed 23 tests. The disk guard required the default 4 GiB global budget above
+the 10 GiB free-space floor even for a single 64 MiB reservation. The disk
+regression reproduced the HTTP 503 with 96 MiB above the floor in
+`.tmp/t102-docker-disk-bda207bd/`. The guard now accounts for outstanding
+reservations and keeps the same floor. PostgreSQL still enforces the 4 GiB
+global accounted storage limit.
+
+The [automatic Gemini review](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44319712018)
+failed with a Gemini HTTP 503 `UNAVAILABLE` response. PR-Agent published no
+findings. The workflow received no manual rerun.
 
 ## Acceptance evidence
 

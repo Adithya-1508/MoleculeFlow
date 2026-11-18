@@ -193,7 +193,7 @@ def expired() -> SubmissionError:
     return SubmissionError(409, "CONFLICT", "Upload reservation is no longer active.")
 
 
-async def check_writer(pool: Pool, tenant: UUID, artifact_id: UUID) -> None:
+async def check_writer(pool: Pool, tenant: UUID, artifact_id: UUID) -> int:
     async with transaction(pool) as cursor:
         await cursor.execute(
             RECEIPT + " WHERE u.tenant_id = %s AND u.artifact_id = %s",
@@ -202,6 +202,17 @@ async def check_writer(pool: Pool, tenant: UUID, artifact_id: UUID) -> None:
         receipt = await cursor.fetchone()
         if not live(receipt, await database_time(cursor), artifact_id):
             raise expired()
+        await cursor.execute(
+            """
+            SELECT coalesce(sum(a.size_bytes), 0) AS pending_bytes
+            FROM moleculeflow.input_uploads u
+            JOIN moleculeflow.artifacts a ON a.id = u.artifact_id
+            WHERE u.reclaimed_at IS NULL AND a.state IN ('RESERVED', 'TOMBSTONED')
+            """
+        )
+        pending = await cursor.fetchone()
+        assert pending is not None
+        return int(pending["pending_bytes"])
 
 
 async def finalize(

@@ -198,9 +198,9 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                         status_code=200, content=artifacts.response(receipt)
                     )
                 with local.directory(root, exclusive=False) as directory:
-                    await artifacts.check_writer(pool, tenant, receipt)
+                    pending_bytes = await artifacts.check_writer(pool, tenant, receipt)
                     await local.file_io(
-                        local.require_headroom, directory, config.global_artifact_bytes
+                        local.require_headroom, directory, pending_bytes
                     )
                     with local.stage(directory, receipt.hex) as fd:
                         size, digest = await receive_input(

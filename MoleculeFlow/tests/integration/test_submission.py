@@ -436,6 +436,31 @@ def test_t102_default_stream_uses_bounded_memory(seeded: Seeded) -> None:
         print(f"streamed upload and download bytes={limit}")
 
 
+@pytest.mark.parametrize("capacity_mib", [63, 96])
+def test_t102_disk_headroom_covers_reserved_writes(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch, capacity_mib: int
+) -> None:
+    def free_space(_: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            f_bavail=local.DISK_HEADROOM + (capacity_mib << 20), f_frsize=1
+        )
+
+    monkeypatch.setattr(os, "fstatvfs", free_space)
+    with TestClient(create_app(seeded.settings)) as client:
+        uploaded = client.post("/v1/artifacts", headers=upload_headers(), content=b"x")
+        if capacity_mib == 63:
+            error(uploaded, 503)
+            capacity_mib = 96
+            error(
+                client.post(
+                    "/v1/artifacts", headers=upload_headers("second"), content=b"x"
+                ),
+                503,
+            )
+        else:
+            assert uploaded.status_code == 201, uploaded.text
+
+
 @pytest.mark.parametrize("at_byte_limit", [True, False])
 def test_t102_two_processes_reserve_and_replay_at_quota(
     seeded: Seeded, at_byte_limit: bool

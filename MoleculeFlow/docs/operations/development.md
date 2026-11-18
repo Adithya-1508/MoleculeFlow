@@ -203,6 +203,85 @@ bash scripts/verify_postgres.sh -m m1
 bash scripts/verify_postgres.sh
 ~~~
 
+## T102 input storage
+
+Use a dedicated service-owned Linux-local artifact root with hard links,
+directory locks and directory fsync. Mount the same root into every local API
+process and the reconciler. Keep 10 GiB free on the physical host. The
+upload check requires 10 GiB plus the charged sizes of unreclaimed
+reservations. Published bytes already occupy filesystem blocks. Readiness
+checks room for one maximum-sized input above the floor. For a WSL2 or Docker
+virtual disk, check the physical host separately. See
+[ADR 0003](../adr/0003-input-artifacts.md) for the durability envelope.
+
+Configure the separate `MOLECULEFLOW_ARTIFACT_DATABASE_DSN` with the
+`moleculeflow_artifact` role. For an existing deployment, provision that role
+using its operator-managed password before running migration 002. For a fresh
+Compose volume, set `MOLECULEFLOW_ARTIFACT_PASSWORD` at initialization.
+Set `MOLECULEFLOW_RECONCILER_PASSWORD` for a separate reconciler login.
+Before applying migration 002 to an accepted T101 database, an operator
+with role-management authority provisions `moleculeflow_reconciler` with
+a connection limit of two and its own managed password. Use the same
+provisioning before migration if the initial Compose volume predates the
+reconciler role. Migration 002 grants the role only the cleanup permissions.
+Use the same shared settings for every API process serving the database.
+The first committed reservation pins the input size, tenant bytes, tenant
+reservations, global reservations, global bytes, writer timeout and cleanup
+grace in that order. Operators can preseed those seven integers in the
+owner-controlled `moleculeflow.input_admission_policy` table. A process with
+a mismatched policy fails readiness and new uploads. Completed replay keeps
+its existing identity. Change a pinned policy only as a database-owner
+maintenance operation with artifact admission stopped. Existing writer
+deadlines and cleanup eligibility are stored per receipt. Upload and download
+stream counts and I/O chunk size remain process-local.
+A tenant is subject to the lower of the operator default and the tenant
+row's `max_artifact_bytes`. Each API process uses a pool of at most two
+artifact connections alongside the existing two submission connections.
+
+| Setting after `MOLECULEFLOW_` | Default |
+|---|---:|
+| `MAX_INPUT_BYTES` | 67108864 |
+| `TENANT_ARTIFACT_BYTES` | 536870912 |
+| `TENANT_UPLOAD_RESERVATIONS` | 2 |
+| `GLOBAL_UPLOAD_RESERVATIONS` | 4 |
+| `UPLOAD_STREAMS` | 2 |
+| `DOWNLOAD_STREAMS` | 2 |
+| `ARTIFACT_CHUNK_BYTES` | 131072 |
+| `GLOBAL_ARTIFACT_BYTES` | 4294967296 |
+| `ARTIFACT_TIMEOUT_SECONDS` | 120 |
+| `ARTIFACT_CLEANUP_GRACE_SECONDS` | 86400 |
+
+Launch each process with an explicit environment. The readiness-only
+command above receives its read-only DSN. A submission-only launch passes
+the submission DSN, tenant tokens and root. To enable tenant artifact HTTP
+routes, add only the artifact DSN to the submission environment.
+
+```bash
+env -i HOME="$HOME" PATH="$PATH" \
+    MOLECULEFLOW_DATABASE_DSN="$MOLECULEFLOW_DATABASE_DSN" \
+    MOLECULEFLOW_ARTIFACT_DATABASE_DSN="$MOLECULEFLOW_ARTIFACT_DATABASE_DSN" \
+    MOLECULEFLOW_TENANT_TOKENS="$MOLECULEFLOW_TENANT_TOKENS" \
+    MOLECULEFLOW_ARTIFACT_ROOT="$MOLECULEFLOW_ARTIFACT_ROOT" \
+    uv run --no-sync uvicorn moleculeflow.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Pass the operator-managed `MOLECULEFLOW_RECONCILER_DATABASE_DSN` only to
+the bounded cleanup command. Keep the reconciler password and any credential
+file readable only by the operator and reconciler process. With no reconciler
+DSN, the command exits with a configuration error.
+
+```bash
+env -i HOME="$HOME" PATH="$PATH" \
+    MOLECULEFLOW_RECONCILER_DATABASE_DSN="$MOLECULEFLOW_RECONCILER_DATABASE_DSN" \
+    MOLECULEFLOW_ARTIFACT_ROOT="$MOLECULEFLOW_ARTIFACT_ROOT" \
+    uv run --no-sync python -m src.moleculeflow.artifacts.reconcile
+```
+
+For disposable databases created from the obsolete pre-merge migration 002,
+recreate the database and its test artifact root together. For a retained
+fixture, restore the matching 001 database and volume snapshot before
+running the current migrator.
+
 ## Operator response
 
 Queue age increases: check eligible pool capacity, blocked devices, reaper age and database wait. Rate-limit admission before adding workers if the DB is saturated. Orphan volume grows: inspect upload failures and tombstone/delete backlog. Lease expires: inspect runtime and heartbeat path, confirm supervisor exit and leave the physical slot quarantined until verified. Restore: stop admission and workers, restore DB and exact referenced artifact versions, verify checksums and result/attempt consistency, fence pre-restore worker sessions, then reopen traffic. Test readiness before resuming jobs.

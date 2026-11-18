@@ -277,10 +277,11 @@ paths:
     post:
       operationId: uploadInput
       summary: Stream one immutable input artifact
-      description: Bounded stream with durable reservation and server SHA-256; cap 64 MiB by default.
-        Idempotency key scoped to tenant and upload endpoint; same bytes replay 200, mismatch409. No arbitrary
-        URLs, archives or filesystem paths. Transport may omit Content-Length; cumulative bound still
-        enforced.
+      description: Model-independent M1 input admission with a durable reservation and a 64 MiB
+        default cumulative stream bound, including when Content-Length is absent or wrong.
+        New uploads accept opaque bytes, including empty inputs, under the M1 signature policy
+        in ADR 0003. Completed replay compares actual SHA-256, byte length, and canonical
+        media type. Exact replay returns 200. A changed identity returns 409.
       responses:
         '201':
           description: Success
@@ -317,6 +318,7 @@ paths:
       - name: X-Content-SHA256
         in: header
         required: false
+        description: Optional assertion over actual bytes, including on replay. Mismatch returns 422.
         schema: &id003
           type: string
           pattern: ^[a-f0-9]{64}$
@@ -326,8 +328,9 @@ paths:
         schema:
           type: string
           maxLength: 128
-        description: Claimed artifact type checked against model allowlist and actual bytes. Transport
-          Content-Type remains application/octet-stream.
+        description: A single parameter-free media type compared case-insensitively and stored
+          in lowercase. New M1 uploads and transport Content-Type require application/octet-stream.
+          A syntactically valid changed artifact type on a completed key returns 409.
       requestBody:
         required: true
         content:

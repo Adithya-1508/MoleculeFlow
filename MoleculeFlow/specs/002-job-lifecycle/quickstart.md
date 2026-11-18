@@ -36,6 +36,7 @@ printf 'moleculeflow-fixture-v1' > /tmp/moleculeflow-fixture.bin
 curl --fail-with-body -i -X POST "$MF_API/v1/artifacts" \
   -H "Authorization: Bearer $MF_TOKEN" \
   -H 'Content-Type: application/octet-stream' \
+  -H 'X-Artifact-Media-Type: application/octet-stream' \
   -H "Idempotency-Key: $MF_RUN-input" \
   --data-binary @/tmp/moleculeflow-fixture.bin
 ```

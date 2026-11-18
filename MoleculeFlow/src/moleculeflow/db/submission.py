@@ -330,8 +330,7 @@ async def admit(
             )
             if await lock.fetchone() != (True,):
                 raise migrations.MigrationError("migration in progress")
-            history = await conn.execute(migrations.READ_LEDGER)
-            migrations.validate_history(await history.fetchall())
+            await migrations.validate_current(conn)
             async with conn.cursor(row_factory=dict_row) as cursor:
                 result = await prepare(cursor, tenant, key, request, lock_inputs=final)
                 if isinstance(result, dict):

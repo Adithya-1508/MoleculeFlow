@@ -149,7 +149,7 @@ def test_bootstrap(database: tuple[str, str]) -> None:
         (
             "additional version",
             True,
-            f"INSERT INTO {LEDGER} SELECT 2, checksum_sha256 "
+            f"INSERT INTO {LEDGER} SELECT {len(migrations.SUPPORTED)}, checksum_sha256 "
             f"FROM {LEDGER} WHERE version = 0",
         ),
         ("partial ledger", True, f"ALTER TABLE {LEDGER} DROP COLUMN applied_at"),

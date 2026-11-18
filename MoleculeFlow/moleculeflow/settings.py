@@ -15,6 +15,18 @@ class Settings(BaseModel):
     operation_timeout_seconds: int = Field(default=30, ge=1, le=300)
     database_dsn: SecretStr | None = Field(default=None, min_length=1)
     artifact_root: Path | None = None
+    artifact_database_dsn: SecretStr | None = Field(default=None, min_length=1)
+    reconciler_database_dsn: SecretStr | None = Field(default=None, min_length=1)
+    max_input_bytes: int = Field(default=64 << 20, ge=1, le=64 << 20)
+    tenant_artifact_bytes: int = Field(default=512 << 20, ge=0, le=64 << 30)
+    tenant_upload_reservations: int = Field(default=2, ge=1, le=64)
+    global_upload_reservations: int = Field(default=4, ge=1, le=128)
+    upload_streams: int = Field(default=2, ge=1, le=8)
+    download_streams: int = Field(default=2, ge=1, le=8)
+    artifact_chunk_bytes: int = Field(default=128 << 10, ge=4096, le=256 << 10)
+    global_artifact_bytes: int = Field(default=4 << 30, ge=0, le=64 << 30)
+    artifact_timeout_seconds: int = Field(default=120, ge=1, le=300)
+    artifact_cleanup_grace_seconds: int = Field(default=86400, ge=86400, le=2592000)
     tenant_tokens: SecretStr | None = None
 
     @classmethod

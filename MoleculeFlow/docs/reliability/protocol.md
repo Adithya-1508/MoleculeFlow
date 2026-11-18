@@ -113,6 +113,10 @@ No distributed transaction between PostgreSQL and object store is promised. Immu
 
 ## Idempotency, quota and fairness
 
+M1 input uploads use the [owner-approved reservation and storage protocol](../adr/0003-input-artifacts.md).
+Artifact quota mutations take the global artifact admission lock before the tenant
+row and any artifact row. Submission retains its own global admission lock.
+
 Submission key scope is tenant plus endpoint version; require key for POST jobs. Canonical request digest includes resolved immutable model ID, ordered input digests and normalized validated parameters. Same key/same digest returns original job and HTTP 200; first creation 201; same key/different digest 409. Retain keys at least 24 hours from submit and until 24 hours after terminal state, whichever is later. No unbounded assertion of idempotency after retention deletion. Concurrent inserts use unique constraint and read existing record after losing insert; no application-only precheck.
 
 Tenant-level admitted queued-job count, active-resource count and artifact bytes are transactionally reserved using tenant quota rows. A non-locking COUNT before insertion is insufficient. Backpressure returns 429 with Retry-After for tenant limits; global overload returns 503 and bounded retry advice. Bodies, input bytes, queue age, outstanding uploads, claims, connections and per-worker concurrent slots all have limits.

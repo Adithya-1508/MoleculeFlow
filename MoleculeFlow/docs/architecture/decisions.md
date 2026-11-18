@@ -1,6 +1,8 @@
 # Technical decision register
 
-D01 and D02 were accepted under A01 on 2026-11-15. D03–D09 remain proposed. Later material changes require owner approval.
+D01 and D02 were accepted under A01 on 2026-11-15. The initial Linux-local
+storage portion of D03 is accepted in [ADR 0003](../adr/0003-input-artifacts.md).
+The multi-replica portion of D03 and D04–D09 remain proposed.
 
 The owner approved [ADR 0002](../adr/0002-submission-manifest.md) for T101 on
 2026-11-18. It defines the immutable submission manifest and its public digest.

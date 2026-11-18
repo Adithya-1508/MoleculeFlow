@@ -35,7 +35,7 @@ jobs:
       - name: Ruff lint
         run: uv run --no-sync ruff check .
       - name: Ruff format
-        run: uv run --no-sync ruff format --check moleculeflow scripts tests
+        run: uv run --no-sync ruff format --check moleculeflow scripts src tests
       - name: Mypy
         run: uv run --no-sync mypy
       - name: Contract, regression and PostgreSQL acceptance tests

@@ -11,7 +11,11 @@ from psycopg.pq import TransactionStatus
 # Keep the gate and writer on the same database-scoped advisory lock.
 MIGRATION_LOCK = 0x4D6F6C6563756C65
 BOOTSTRAP_PATH = Path(__file__).resolve().parents[1] / "migrations/000_bootstrap.sql"
-SUPPORTED = [(0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166")]
+LIFECYCLE_PATH = BOOTSTRAP_PATH.with_name("001_lifecycle.sql")
+SUPPORTED = [
+    (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
+    (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
+]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
     SELECT c.relname::text, c.oid
@@ -48,8 +52,54 @@ HAS_UNTRACKED_OBJECTS = sql.SQL("""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
-    ORDER BY version LIMIT 2
+    ORDER BY version LIMIT 3
 """
+HAS_LIFECYCLE = "SELECT to_regnamespace('moleculeflow') IS NOT NULL"
+READ_LIFECYCLE = """
+    WITH relations AS (
+        SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'moleculeflow'
+    ), objects AS (
+        SELECT jsonb_build_array('relation', c.relname, c.relkind, c.relpersistence,
+            c.relrowsecurity, c.relforcerowsecurity, c.relispartition) AS signature
+        FROM relations c
+        UNION ALL
+        SELECT jsonb_build_array('column', c.relname, a.attnum, a.attname,
+            format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity,
+            a.attgenerated, pg_get_expr(d.adbin, d.adrelid))
+        FROM relations c JOIN pg_attribute a ON a.attrelid = c.oid
+        LEFT JOIN pg_attrdef d ON (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+        WHERE a.attnum > 0 AND NOT a.attisdropped
+        UNION ALL
+        SELECT jsonb_build_array('constraint', c.relname, con.conname, con.convalidated,
+            pg_get_constraintdef(con.oid))
+        FROM relations c JOIN pg_constraint con ON con.conrelid = c.oid
+        UNION ALL
+        SELECT jsonb_build_array('index', c.relname, i.indisvalid, i.indisready,
+            pg_get_indexdef(i.indexrelid))
+        FROM relations c JOIN pg_index i ON i.indrelid = c.oid
+        UNION ALL
+        SELECT jsonb_build_array('trigger', c.relname, t.tgenabled,
+            pg_get_triggerdef(t.oid))
+        FROM relations c JOIN pg_trigger t ON t.tgrelid = c.oid WHERE NOT t.tgisinternal
+        UNION ALL
+        SELECT jsonb_build_array('rule', c.relname, pg_get_ruledef(r.oid))
+        FROM relations c JOIN pg_rewrite r ON r.ev_class = c.oid
+        UNION ALL
+        SELECT jsonb_build_array('policy', c.relname, p.polname)
+        FROM relations c JOIN pg_policy p ON p.polrelid = c.oid
+        UNION ALL
+        SELECT jsonb_build_array('inheritance', c.relname, h.inhparent::regclass::text)
+        FROM relations c JOIN pg_inherits h ON h.inhrelid = c.oid
+        UNION ALL
+        SELECT jsonb_build_array('function', pg_get_functiondef(p.oid))
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'moleculeflow'
+    )
+    SELECT encode(sha256(convert_to(string_agg(signature::text, E'\n'
+        ORDER BY signature::text COLLATE "C"), 'UTF8')), 'hex') FROM objects
+"""
+LIFECYCLE_STRUCTURE = "448607eced57f60ca4fbfc8f36f265679b31f40aa4d834b6dce37bdc34c26cc8"
 READ_STRUCTURE = """
     SELECT c.relkind, c.relpersistence,
       c.relrowsecurity OR c.relforcerowsecurity
@@ -108,18 +158,32 @@ def _execute_bootstrap(
     connection.execute(script)
 
 
+def _execute_lifecycle(
+    connection: psycopg.Connection[tuple[object, ...]], script: str
+) -> None:
+    connection.execute(script)
+
+
 def validate_structure(structure: tuple[object, ...] | None) -> None:
     if structure != EXPECTED_STRUCTURE:
         raise MigrationError("migration ledger missing or schema mismatch")
 
 
-def validate_history(history: list[tuple[object, ...]]) -> None:
+def validate_history(
+    history: list[tuple[object, ...]], *, allow_prefix: bool = False
+) -> None:
     if not history:
         raise MigrationError("bootstrap record missing")
-    if [row[0] for row in history] != [version for version, _ in SUPPORTED]:
+    expected = SUPPORTED[: len(history)] if allow_prefix else SUPPORTED
+    if [row[0] for row in history] != [version for version, _ in expected]:
         raise MigrationError("unsupported migration versions")
-    if history != SUPPORTED:
+    if history != expected:
         raise MigrationError("migration checksum mismatch")
+
+
+def validate_lifecycle(structure: tuple[object, ...] | None) -> None:
+    if structure != (LIFECYCLE_STRUCTURE,):
+        raise MigrationError("lifecycle schema missing or schema mismatch")
 
 
 def _has_untracked_objects(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
@@ -137,36 +201,58 @@ def _has_untracked_objects(connection: psycopg.Connection[tuple[object, ...]]) -
 
 
 def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
-    """Apply migration 000 in one top-level transaction, or report an exact match."""
-    version, digest = SUPPORTED[0]
-    contents = BOOTSTRAP_PATH.read_bytes()
-    if sha256(contents).hexdigest() != digest:
-        raise MigrationError(
-            "shipped bootstrap SQL differs from the supported checksum"
-        )
+    """Advance one validated migration at a time, reacquiring the lock after commit."""
+    scripts = []
+    for path, (_, digest) in zip(
+        (BOOTSTRAP_PATH, LIFECYCLE_PATH), SUPPORTED, strict=True
+    ):
+        contents = path.read_bytes()
+        if sha256(contents).hexdigest() != digest:
+            raise MigrationError(
+                f"shipped {path.name} SQL differs from the supported checksum"
+            )
+        scripts.append(contents.decode("utf-8"))
     if connection.info.transaction_status != TransactionStatus.IDLE:
         raise MigrationError("migration requires an idle connection")
-    with connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ WRITE")
-        connection.execute("SET LOCAL search_path = pg_catalog")
-        connection.execute("SET LOCAL lock_timeout = '10s'")
-        connection.execute("SET LOCAL statement_timeout = '12s'")
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))
-        if connection.execute(HAS_SCHEMA).fetchone() == (True,):
-            validate_structure(connection.execute(READ_STRUCTURE).fetchone())
-            connection.execute(LOCK_LEDGER)
-            validate_structure(connection.execute(READ_STRUCTURE).fetchone())
-            validate_history(connection.execute(READ_LEDGER).fetchall())
-            return False
-        if _has_untracked_objects(connection):
-            raise MigrationError("database contains untracked objects before bootstrap")
-        _execute_bootstrap(connection, contents.decode("utf-8"))
-        connection.execute(
-            "INSERT INTO moleculeflow_meta.schema_migrations (version, checksum_sha256)"
-            " VALUES (%s, %s)",
-            (version, digest),
-        )
-    return True
+    applied = False
+    while True:
+        with connection.transaction():
+            connection.execute(
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ WRITE"
+            )
+            connection.execute("SET LOCAL search_path = pg_catalog")
+            connection.execute("SET LOCAL lock_timeout = '10s'")
+            connection.execute("SET LOCAL statement_timeout = '12s'")
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))
+            if connection.execute(HAS_SCHEMA).fetchone() == (True,):
+                validate_structure(connection.execute(READ_STRUCTURE).fetchone())
+                connection.execute(LOCK_LEDGER)
+                validate_structure(connection.execute(READ_STRUCTURE).fetchone())
+                history = connection.execute(READ_LEDGER).fetchall()
+                validate_history(history, allow_prefix=True)
+                if len(history) == len(SUPPORTED):
+                    validate_lifecycle(connection.execute(READ_LIFECYCLE).fetchone())
+                    return applied
+                if connection.execute(HAS_LIFECYCLE).fetchone() == (True,):
+                    raise MigrationError(
+                        "database contains untracked lifecycle objects"
+                    )
+                _execute_lifecycle(connection, scripts[1])
+                version, digest = SUPPORTED[1]
+                validate_lifecycle(connection.execute(READ_LIFECYCLE).fetchone())
+            else:
+                if _has_untracked_objects(connection):
+                    raise MigrationError(
+                        "database contains untracked objects before bootstrap"
+                    )
+                _execute_bootstrap(connection, scripts[0])
+                version, digest = SUPPORTED[0]
+            connection.execute(
+                "INSERT INTO moleculeflow_meta.schema_migrations"
+                " (version, checksum_sha256) VALUES (%s, %s)",
+                (version, digest),
+            )
+            applied = True
 
 
 def main() -> int:
@@ -199,7 +285,9 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    print("Migration 000 applied." if applied else "Migration 000 already applied.")
+    print(
+        "Migrations through 001 applied." if applied else "Migrations already applied."
+    )
     return 0
 
 

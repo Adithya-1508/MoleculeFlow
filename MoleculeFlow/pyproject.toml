@@ -6,6 +6,7 @@ dependencies = [
     "fastapi>=0.163.1",
     "psycopg[binary,pool]==3.3.9",
     "pydantic==2.14.3",
+    "rfc8785==0.1.4",
     "uvicorn>=0.54.0",
 ]
 
@@ -40,11 +41,12 @@ select = ["E", "F", "I", "UP"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["moleculeflow", "tests"]
+explicit_package_bases = true
+files = ["moleculeflow", "src", "tests"]
 
 [tool.pytest.ini_options]
 minversion = "9.0.3"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--strict-config --strict-markers"
-markers = ["m0: foundation acceptance checks"]
+markers = ["m0: foundation acceptance checks", "m1: durable lifecycle acceptance checks"]

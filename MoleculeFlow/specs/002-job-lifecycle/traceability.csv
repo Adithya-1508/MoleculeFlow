@@ -1,6 +1,6 @@
 requirement,test,task,evidence
-FR-M1-01,TEST-M1-01,T101,"Retain two-session SQL race test, API contract evidence and restart logs."
-NFR-M1-01,TEST-M1-01,T101,"Retain two-session SQL race test, API contract evidence and restart logs."
+FR-M1-01,TEST-M1-01,T101,"Retain API contract evidence, immutable manifest golden vectors and digest recomputation after restart."
+NFR-M1-01,TEST-M1-01,T101,"Retain two-session SQL race and independent normalized-request replay evidence."
 FR-M1-02,TEST-M1-02,T102,"Retain chunked oversized request test, ownership tests and corrupt-read evidence."
 NFR-M1-02,TEST-M1-02,T102,"Retain chunked oversized request test, ownership tests and corrupt-read evidence."
 FR-M1-03,TEST-M1-03,T103,Retain cancel-vs-submit/read tests and pagination fixture results.

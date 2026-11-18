@@ -41,6 +41,7 @@ DERIVED_SCHEMAS = {
     "job.schema.json": "Job",
     "mock-config.schema.json": "MockConfig",
     "result-manifest.schema.json": "ResultManifest",
+    "submission-manifest-v1.schema.json": "SubmissionManifestV1",
 }
 
 

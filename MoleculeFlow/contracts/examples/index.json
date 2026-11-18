@@ -8,5 +8,6 @@
   "error-stale.json": "Error",
   "claim-grant.json": "ClaimGrant",
   "result-commit.json": "ResultCommit",
-  "published-result.json": "PublishedResult"
+  "published-result.json": "PublishedResult",
+  "submission-manifest-v1.json": "SubmissionManifestV1"
 }

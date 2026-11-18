@@ -12,10 +12,12 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
 
 ## Phase 3: User Story 1
 
-- [ ] T101 [US1] Submit a durable job in src/moleculeflow/api/jobs.py, src/moleculeflow/db/submission.py, migrations/001_lifecycle.sql. Prerequisites: M0 and reviewed feature contracts. Create tenant, model, artifact, job, input, key and event tables. Serialize quota and key resolution on tenant row. Return only after commit.
+- [x] T101 [US1] Submit a durable job in src/moleculeflow/api/jobs.py, src/moleculeflow/db/submission.py, migrations/001_lifecycle.sql. Prerequisites: M0 and reviewed feature contracts. Create tenant, model, artifact, job, input, key and event tables. Serialize quota and key resolution on tenant row. Return only after commit.
   - Acceptance: Given a valid model and uploaded input, when I submit twice with the same key and body, then one queued job exists and both responses identify it.
   - Required test: TEST-M1-01. Same key with different normalized body fails. Concurrent submits cannot exceed quota.
   - Completion evidence: Retain two-session SQL race test, API contract evidence and restart logs.
+  - Contract decision: [ADR 0002](../../docs/adr/0002-submission-manifest.md) defines the immutable submission digest and independent replay identity. Retain golden-vector and restart recomputation evidence.
+  - Verification: [T101 report](../../docs/operations/t101-verification.md) records the passing local and remote checks. Owner acceptance of PR #7 is pending.
 ## Phase 4: User Story 2
 
 - [ ] T102 [US2] Upload and retrieve tenant inputs in src/moleculeflow/api/artifacts.py, src/moleculeflow/artifacts/local.py. Prerequisites: M0 and T101. Use server-generated paths, bounded streaming, durability before DB registration and an unlinked orphan cleanup policy.

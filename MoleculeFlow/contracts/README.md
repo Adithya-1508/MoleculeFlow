@@ -7,6 +7,7 @@ These are proposed implementation contracts, not running endpoints.
 - [Worker protocol](worker-protocol.md): identity, leases, replay, capacity, uploads and cleanup.
 - [Adapter protocol](adapter-protocol.md): mock known-answer algorithm and molecular adapter boundary.
 - [Versioning](versioning.md): defaults, canonicalization, idempotency, pagination and compatibility.
+- [Submission manifest](schemas/submission-manifest-v1.schema.json): immutable internal provenance behind `Job.manifest_sha256`.
 - [Events](events.md): database event log and explicit absence of an external queue.
 - [Example-to-schema mapping](examples/index.json): validation fixtures.
 

@@ -5,6 +5,11 @@ The [M0 acceptance assessment](m0-acceptance.md) records the decision basis
 for owner sign-off on the v0.1.0 foundation candidate. The next planned
 milestone is M1 durable lifecycle.
 
+Updated 2026-11-18 for T101. Durable submission, migration 001 and their
+acceptance tests are implemented on the T101 feature branch. The
+[T101 verification report](t101-verification.md) records the evidence and
+remaining checks. T102 and T103 remain open.
+
 - **Ratified.** C1–C8 with C2 clarified, D01–D02, Apache-2.0, the pinned
   Spec Kit workflow, approved Python 3.12 toolchain and CPU-only resource
   budget. See the [A01 record](../architecture/decisions.md#a01-record).

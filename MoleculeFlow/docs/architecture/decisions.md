@@ -2,6 +2,9 @@
 
 D01 and D02 were accepted under A01 on 2026-11-15. D03–D09 remain proposed. Later material changes require owner approval.
 
+The owner approved [ADR 0002](../adr/0002-submission-manifest.md) for T101 on
+2026-11-18. It defines the immutable submission manifest and its public digest.
+
 | ADR | Recommended decision | Alternatives and consequence | Evidence or revisit criterion |
 |---|---|---|---|
 | D01 | PostgreSQL queue with short pull transactions | Redis Streams adds independent state, pending-entry recovery and reconciliation. A split queue needs an outbox or equivalent durable transfer plus consumer dedupe. Temporal adds workflow orchestration capacity and operational scope. | Profile indexed claims under open-loop load before adding a queue. See [protocol](../reliability/protocol.md). |

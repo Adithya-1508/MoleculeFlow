@@ -154,6 +154,51 @@ GitHub Actions runs the same Ruff, mypy and pytest gates on Ubuntu 24.04 and
 retains the JUnit report. Pytest runs the canonical validator, injects
 failures into temporary copies, and runs the T001 settings regressions.
 
+## T101 durable submission
+
+The migration command upgrades an exact version 000 database to 001. Back up
+the volume before upgrading. An existing PostgreSQL volume does not rerun
+Compose initialization. Before applying 001 to such a volume, provision the
+cluster role as the database administrator and use the interactive psql
+password prompt to provision its login if the API will accept submissions.
+
+~~~sql
+CREATE ROLE moleculeflow_submission NOLOGIN CONNECTION LIMIT 8;
+-- Optional for a readiness-only installation. Set its password before enabling LOGIN.
+\password moleculeflow_submission
+ALTER ROLE moleculeflow_submission LOGIN;
+~~~
+
+On a fresh Compose volume, set a separate random
+MOLECULEFLOW_SUBMISSION_PASSWORD in the private .env to provision the login.
+Use that role for MOLECULEFLOW_DATABASE_DSN when enabling submission. It can
+read the ledger and perform submission writes. Keep the owner DSN out of the
+API process. Deployments using the readiness-only login keep read-only
+readiness access. Migration 001 retains the migration 000 checksum and adds
+physical schema verification for readiness.
+
+Inject MOLECULEFLOW_TENANT_TOKENS as a secret JSON object keyed by independent
+random bearer tokens of at least 32 characters. A tenant binding has role
+tenant and a tenant_id UUID. An operator binding has only role operator and
+cannot submit tenant jobs. Restart the API after rotation. Configure
+MOLECULEFLOW_ARTIFACT_ROOT as a private local Linux volume and restrict writes
+to the trusted storage producer. The submit endpoint checks the registered
+artifact size and digest outside the write transaction and rechecks verified
+metadata under PostgreSQL locks before commit.
+
+T101 covers the deterministic mock configuration schema and uses test-only
+fixtures for pre-registered inputs. Production input upload and retrieval are
+T102. Model listing, job reads, and cancellation remain outside T101. The
+existing Location URI identifies the job and becomes dereferenceable when the
+job-read task ships.
+
+Run the isolated acceptance suite with:
+
+~~~sh
+bash scripts/verify_postgres.sh -m m1
+bash scripts/verify_postgres.sh
+~~~
+
 ## Operator response
 
 Queue age increases: check eligible pool capacity, blocked devices, reaper age and database wait. Rate-limit admission before adding workers if the DB is saturated. Orphan volume grows: inspect upload failures and tombstone/delete backlog. Lease expires: inspect runtime and heartbeat path, confirm supervisor exit and leave the physical slot quarantined until verified. Restore: stop admission and workers, restore DB and exact referenced artifact versions, verify checksums and result/attempt consistency, fence pre-restore worker sessions, then reopen traffic. Test readiness before resuming jobs.

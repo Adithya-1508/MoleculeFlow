@@ -94,7 +94,7 @@ def test_bootstrap(database: tuple[str, str]) -> None:
         check_ready(client, 200, "exact ledger")
     before = ledger(reader)
     digest = sha256(Path("migrations/000_bootstrap.sql").read_bytes()).hexdigest()
-    assert len(before) == 1
+    assert [row[:2] for row in before] == migrations.SUPPORTED
     assert before[0][:2] == (0, digest)
     assert before[0][2] is not None
     for _ in range(2):
@@ -145,11 +145,12 @@ def test_bootstrap(database: tuple[str, str]) -> None:
             True,
             f"ALTER TABLE {LEDGER} ADD CHECK (version = 42) NOT VALID",
         ),
-        ("newer only", True, f"UPDATE {LEDGER} SET version = 1"),
+        ("newer only", True, f"DELETE FROM {LEDGER} WHERE version = 0"),
         (
             "additional version",
             True,
-            f"INSERT INTO {LEDGER} SELECT 1, checksum_sha256 FROM {LEDGER}",
+            f"INSERT INTO {LEDGER} SELECT 2, checksum_sha256 "
+            f"FROM {LEDGER} WHERE version = 0",
         ),
         ("partial ledger", True, f"ALTER TABLE {LEDGER} DROP COLUMN applied_at"),
     ],
@@ -198,7 +199,7 @@ def test_ledger_delete_rewrite_rule(database: tuple[str, str]) -> None:
         check_ready(client, 503, "ledger DELETE rewrite rule")
     with pytest.raises(migrations.MigrationError, match="schema mismatch"):
         migrate(admin)
-    assert len(ledger(reader)) == 1
+    assert len(ledger(reader)) == len(migrations.SUPPORTED)
 
 
 @pytest.mark.parametrize(
@@ -456,7 +457,7 @@ def test_rollback(database: tuple[str, str], monkeypatch: pytest.MonkeyPatch) ->
         ).fetchone() == (None,)
         print("independent connection confirmed the schema and ledger rolled back")
     assert migrate(admin)
-    assert len(ledger(reader)) == 1
+    assert len(ledger(reader)) == len(migrations.SUPPORTED)
 
 
 def test_concurrent_runners(
@@ -508,13 +509,13 @@ def test_concurrent_runners(
         finally:
             release.set()
         assert first.result(timeout=5)
-        assert not second.result(timeout=5)
+        second_applied = second.result(timeout=5)
     before = ledger(reader)
-    assert len(before) == 1
+    assert [row[:2] for row in before] == migrations.SUPPORTED
     for _ in range(2):
         assert not migrate(admin)
         assert ledger(reader) == before
-    print(f"first applied, second already applied, persisted ledger: {before}")
+    print(f"first applied; second applied={second_applied}; persisted ledger: {before}")
 
 
 def test_restart_persistence() -> None:

@@ -14,6 +14,8 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout, TooManyRequests
 
 from moleculeflow import migrations
 from moleculeflow.settings import Settings
+from src.moleculeflow.api.jobs import job_router
+from src.moleculeflow.db.submission import Pool
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +26,7 @@ def artifact_directory_available(path: Path) -> bool:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings if settings is not None else Settings.from_env()
-    pool = None
+    pool: Pool | None = None
     configuration_error = "database configuration missing"
     if config.database_dsn is not None:
         dsn = config.database_dsn.get_secret_value()
@@ -53,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 yield
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
+    app.include_router(job_router(config, pool))
 
     @app.get("/healthz", operation_id="health")
     async def health() -> dict[str, str]:
@@ -90,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     migrations.validate_structure(await structure.fetchone())
                     history = await connection.execute(migrations.READ_LEDGER)
                     migrations.validate_history(await history.fetchall())
+                    lifecycle = await connection.execute(migrations.READ_LIFECYCLE)
+                    migrations.validate_lifecycle(await lifecycle.fetchone())
         except migrations.MigrationError as error:
             logger.info("Readiness rejected: %s", error)
         except (OSError, PoolTimeout, TooManyRequests, psycopg.Error) as error:

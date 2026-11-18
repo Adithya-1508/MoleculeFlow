@@ -8,6 +8,12 @@ Job defaults: priority2; seed0; max_runtime_seconds resolved from the immutable 
 
 Submission idempotency is scoped to tenant+endpoint-major+Idempotency-Key. Keys contain1–128 visible ASCII characters. An existing key is resolved before mutable admission checks using its original defaults and model resolution. Same normalized request returns200 and original job; changed normalized request409; new key201 after commit. Retain until at least max(submitted+24h, terminal+24h). Active job keys never expire. After deletion, reusing a key may create a new job; clients must generate fresh random keys for intended new submissions. Input-upload keys have the same byte-identity rule, retained at least24h and as long as the referenced artifact is reserved/in use. Candidate keys are scoped to attempt and retained through its lifecycle plus24h.
 
+The submission key stores the SHA-256 of canonical `JobSubmit` with effective
+defaults, original model resolution and ordered input references (artifact ID
+and digest). [ADR 0002](../docs/adr/0002-submission-manifest.md) defines the
+different preimage for `Job.manifest_sha256`. The job digest remains immutable.
+The worker grant and result contracts retain their own manifest digests.
+
 Pagination is stable keyset order `(created_at, job_id)` descending with a tenant-bound opaque cursor, max200 records, default50. Concurrent creation may appear only on a new first page; a page walk promises no snapshot isolation. The cursor expires after24h and returns400 INVALID_CURSOR when invalid. Tenant identity is always taken from auth, never query/body. Cross-tenant identifiers return404.
 
 Schema files under `schemas/` are JSON Schema2020-12. `schema-bundle.json` contains the shared authoritative definitions; named schema files are self-contained derived views and must be regenerated atomically when definitions change. OpenAPI component definitions must remain structurally equal to the bundle. Examples are schema fixtures, not real jobs or credentials. `examples/index.json` maps each example to its schema. Future CI checks reference resolution, example validity, duplicate operation IDs, and breaking changes against the last approved contract baseline.

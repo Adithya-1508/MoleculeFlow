@@ -58,6 +58,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (psycopg.ProgrammingError, UnicodeError):
             configuration_error = "database configuration invalid"
     artifact_pool: Pool | None = None
+    workers = local.FileWorkers(config.upload_streams + config.download_streams + 1)
+    readiness = asyncio.BoundedSemaphore(1)
     if config.artifact_database_dsn is not None:
         try:
             artifact_pool = database_pool(config.artifact_database_dsn)
@@ -71,11 +73,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await stack.enter_async_context(pool)
             if artifact_pool is not None:
                 await stack.enter_async_context(artifact_pool)
+            await stack.enter_async_context(workers)
             yield
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
     app.include_router(job_router(config, pool))
-    app.include_router(artifact_router(config, artifact_pool))
+    app.include_router(artifact_router(config, artifact_pool, workers))
 
     @app.get("/healthz", operation_id="health")
     async def health() -> dict[str, str]:
@@ -87,12 +90,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with asyncio.timeout(2):
                 if pool is None:
                     raise migrations.MigrationError(configuration_error)
-                if config.artifact_root is not None and not await asyncio.to_thread(
-                    artifact_directory_available, config.artifact_root
-                ):
-                    raise migrations.MigrationError(
-                        "configured artifact directory unavailable"
-                    )
+                if config.artifact_root is not None:
+                    lease = await workers.acquire(readiness)
+                    try:
+                        if artifact_pool is not None:
+                            await lease.run(
+                                check_upload_directory,
+                                config.artifact_root,
+                                config.max_input_bytes,
+                            )
+                        elif not await lease.run(
+                            artifact_directory_available, config.artifact_root
+                        ):
+                            raise migrations.MigrationError(
+                                "configured artifact directory unavailable"
+                            )
+                    finally:
+                        lease.close()
                 async with pool.connection() as connection, connection.transaction():
                     await connection.execute(
                         "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY"
@@ -106,29 +120,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                     if await lock.fetchone() != (True,):
                         raise migrations.MigrationError("migration in progress")
-                    structure = await connection.execute(migrations.READ_STRUCTURE)
-                    migrations.validate_structure(await structure.fetchone())
-                    await connection.execute(migrations.LOCK_LEDGER)
-                    structure = await connection.execute(migrations.READ_STRUCTURE)
-                    migrations.validate_structure(await structure.fetchone())
-                    history = await connection.execute(migrations.READ_LEDGER)
-                    migrations.validate_history(await history.fetchall())
-                    lifecycle = await connection.execute(migrations.READ_LIFECYCLE)
-                    migrations.validate_lifecycle(await lifecycle.fetchone())
+                    await migrations.validate_current(connection)
                 if config.artifact_database_dsn is not None:
                     if artifact_pool is None or config.artifact_root is None:
                         raise migrations.MigrationError(
                             "artifact configuration invalid"
                         )
-                    await asyncio.to_thread(
-                        check_upload_directory,
-                        config.artifact_root,
-                        config.max_input_bytes,
-                    )
                     async with artifacts.transaction(artifact_pool) as cursor:
-                        await cursor.execute(
-                            "SELECT artifact_id FROM moleculeflow.input_uploads LIMIT 0"
-                        )
+                        await artifacts.check_policy(cursor, config)
         except migrations.MigrationError as error:
             logger.info("Readiness rejected: %s", error)
         except (OSError, PoolTimeout, TooManyRequests, psycopg.Error) as error:

@@ -91,3 +91,51 @@ interruptions, a PostgreSQL transaction failure, and restart with intact
 storage. Physical power-loss testing and other filesystem profiles remain
 outside the measured envelope. Orphan cleanup runs as an explicit, bounded
 operation. The signature policy covers the documented byte patterns.
+
+## Independent review remediation
+
+Reviewed head `42594bfba68ec6dd41b55f7f21f8af7c0d064436`. The original
+review probes and rerun used disposable PostgreSQL 17.12 databases. The
+reviewer's output is retained in `.tmp/t102-independent-results.txt`.
+The focused failing regressions are in `.tmp/t102-docker-disk-659e1b23/`.
+
+| Finding | Reviewed behavior | Remediation and test oracle |
+|---|---|---|
+| 1. Filesystem deadlines | Verification returned 503 at 1.641 s on a 1 s budget. The rerun measured 1.632 s. A post-header read ended at 0.351 s on a 0.1 s budget. | Live HTTP tests hold root open, staging, write, directory fsync, publication, verification, or read gates closed through the HTTP deadline. They probe event-loop responsiveness, preserve the original descriptors and directory lock while work remains outstanding, observe prompt overload responses, and verify recovery after release. After headers, the client sees an incomplete transport. A raw client disconnect during publication leaves a charged orphan. |
+| 2. Unused disk reservation | A 63 MiB headroom rejection left 64 MiB charged and no files. At 96 MiB, readiness returned 200 but a fresh upload returned 503. | The empty reservation gets a distinct abandonment timestamp and has no staging or reclamation timestamp. At 96 MiB both a fresh upload and original-key retry succeed. Uncertain staging and abandonment failures retain accounting. Independent API processes still enforce real outstanding reservations. |
+| 3. Artifact credential | PostgreSQL reported direct digest, size, and state update privileges for the artifact credential. | Actual artifact credentials can reserve and transition only guarded rows through database-owned routines. Tests reject direct inserts and field writes, inaccessible writer tokens, wrong writers, oversized finalization, re-finalization, expired or tombstoned writers, and premature reclamation. |
+| 4. Physical schema gate | Dropping `input_uploads_expiry` returned 503 on readiness while a running API acknowledged an upload with 201. | Live app lifetime tests reject reservation and T101 mutation after drift. A drop between durable publication and registration fences finalization and reconciliation. Restoring the index recovers the orphan and resumes admission. |
+| 5. Shared admission policy | Two processes with divergent caps produced 201, 503 and 201. | The first committed reservation pins the policy. Two independent live processes show 503 from readiness and new uploads on the mismatched process, with only the authoritative receipt committed. |
+
+Reviewed migration 002 used SQL checksum
+`e276b139f41ceb32f6e135fc3768f5df5f88fdff4ab114745cffb92ec7de8da5`.
+The corrected SQL checksum is
+`16462d60c27b4e2fb0a0e98436d4567ea4e9482cede11d5eee5a7f06d2221981` and
+the corrected catalog fingerprint is
+`ed24bd507d5a3deae9e2510161c0122b5f4f8a52d1b6ddee334355fb31fd9b94`.
+Migrations 000 and 001 retain their accepted bytes. The upgrade test verifies
+rollback from a failed 002 and rejection of the reviewed checksum.
+
+The live 1 s deadline tests measured 1.008 s for root traversal, 1.011 s
+for staging, 1.011 s for write, 1.008 s for directory fsync, 1.007 s for
+completed publication, 1.006 s for verification, and 1.006 s for a read
+after response headers. The test allows 450 ms for startup and scheduling
+jitter on two CPUs. In each case the syscall gate stayed closed after the
+response ended and the health endpoint responded within 400 ms. Releasing
+the gate restored the occupied capacity.
+
+The full isolated run exited 0 with 139 passing tests in 104.16 s, including
+the reviewed 125 and 14 added remediation cases. Locked dependency sync,
+Ruff lint and format, strict mypy, and canonical contract validation each
+exited 0. The command log, JUnit, and memory samples are under
+`.tmp/t102-docker-full-f034084b/`. The same CPU and memory caps applied.
+PostgreSQL peaked at 58.16 MiB and the runner at 256.50 MiB over 43
+samples each, for a sum of separate peaks of 314.66 MiB. The live API
+streamed 64 MiB in each direction and reached 68,912 KiB peak RSS,
+8,436 KiB above readiness. The Windows physical volume had
+165,674,110,976 bytes free.
+
+The worker pool bounds abandoned operations and drains them during graceful
+shutdown. A kernel syscall can outlive its HTTP deadline and require process
+termination. The filesystem trust and crash envelope remain those of
+[ADR 0003](../adr/0003-input-artifacts.md).

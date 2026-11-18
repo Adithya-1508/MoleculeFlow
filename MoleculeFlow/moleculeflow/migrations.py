@@ -16,7 +16,7 @@ INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
-    (2, "e276b139f41ceb32f6e135fc3768f5df5f88fdff4ab114745cffb92ec7de8da5"),
+    (2, "16462d60c27b4e2fb0a0e98436d4567ea4e9482cede11d5eee5a7f06d2221981"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -103,7 +103,7 @@ READ_LIFECYCLE = """
 """
 LIFECYCLE_STRUCTURE = "448607eced57f60ca4fbfc8f36f265679b31f40aa4d834b6dce37bdc34c26cc8"
 INPUT_UPLOADS_STRUCTURE = (
-    "2a4aa024abcd8438615298ce614a39de61aaa2d42031d124e9a6951ac5e3461c"
+    "ed24bd507d5a3deae9e2510161c0122b5f4f8a52d1b6ddee334355fb31fd9b94"
 )
 READ_STRUCTURE = """
     SELECT c.relkind, c.relpersistence,
@@ -196,6 +196,21 @@ def validate_lifecycle(structure: tuple[object, ...] | None, version: int = 2) -
     expected = LIFECYCLE_STRUCTURE if version == 1 else INPUT_UPLOADS_STRUCTURE
     if structure != (expected,):
         raise MigrationError("lifecycle schema missing or schema mismatch")
+
+
+async def validate_current(
+    connection: psycopg.AsyncConnection[tuple[object, ...]],
+) -> None:
+    # The caller holds the shared migration lock and bounds statement/lock waits.
+    structure = await connection.execute(READ_STRUCTURE)
+    validate_structure(await structure.fetchone())
+    await connection.execute(LOCK_LEDGER)
+    structure = await connection.execute(READ_STRUCTURE)
+    validate_structure(await structure.fetchone())
+    history = await connection.execute(READ_LEDGER)
+    validate_history(await history.fetchall())
+    lifecycle = await connection.execute(READ_LIFECYCLE)
+    validate_lifecycle(await lifecycle.fetchone())
 
 
 def _has_untracked_objects(connection: psycopg.Connection[tuple[object, ...]]) -> bool:

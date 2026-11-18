@@ -11,19 +11,24 @@ from src.moleculeflow.db.submission import Pool, SubmissionError
 
 async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
     tombstoned = reclaimed = 0
-    for candidate in await artifacts.cleanup_candidates(pool):
-        tenant, identity = candidate["tenant_id"], candidate["id"]
-        marked, eligible = await artifacts.prepare_cleanup(pool, tenant, identity)
-        tombstoned += marked
-        if not eligible:
-            continue
-        try:
-            with local.directory(root, exclusive=True) as directory:
-                # The committed tombstone prevents new authority even after unlock.
-                await local.file_io(local.discard, directory, identity.hex)
-        except BlockingIOError:
-            continue
-        reclaimed += await artifacts.reclaimed(pool, tenant, identity)
+    async with local.FileWorkers(1) as workers:
+        slot = asyncio.BoundedSemaphore(1)
+        for candidate in await artifacts.cleanup_candidates(pool):
+            tenant, identity = candidate["tenant_id"], candidate["id"]
+            marked, eligible = await artifacts.prepare_cleanup(pool, tenant, identity)
+            tombstoned += marked
+            if not eligible:
+                continue
+            lease = await workers.acquire(slot)
+            try:
+                await lease.run(local.discard_input, root, identity.hex)
+            except BlockingIOError:
+                continue
+            else:
+                reclaimed += await artifacts.reclaimed(pool, tenant, identity)
+            finally:
+                lease.close()
+                await workers.drained.wait()
     return tombstoned, reclaimed
 
 

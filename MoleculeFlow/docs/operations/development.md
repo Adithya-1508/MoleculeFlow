@@ -218,7 +218,16 @@ Configure the separate `MOLECULEFLOW_ARTIFACT_DATABASE_DSN` with the
 `moleculeflow_artifact` role. For an existing deployment, provision that role
 using its operator-managed password before running migration 002. For a fresh
 Compose volume, set `MOLECULEFLOW_ARTIFACT_PASSWORD` at initialization.
-Use the same limits for every API process sharing the database and storage.
+Use the same shared settings for every API process serving the database.
+The first committed reservation pins the input size, tenant bytes, tenant
+reservations, global reservations, global bytes, writer timeout and cleanup
+grace in that order. Operators can preseed those seven integers in the
+owner-controlled `moleculeflow.input_admission_policy` table. A process with
+a mismatched policy fails readiness and new uploads. Completed replay keeps
+its existing identity. Change a pinned policy only as a database-owner
+maintenance operation with artifact admission stopped. Existing writer
+deadlines and cleanup eligibility are stored per receipt. Upload and download
+stream counts and I/O chunk size remain process-local.
 A tenant is subject to the lower of the operator default and the tenant
 row's `max_artifact_bytes`. Each API process uses a pool of at most two
 artifact connections alongside the existing two submission connections.
@@ -238,6 +247,11 @@ artifact connections alongside the existing two submission connections.
 
 Run `uv run --no-sync python -m src.moleculeflow.artifacts.reconcile` with
 the artifact database and root settings to process one bounded batch.
+
+For disposable databases created from the obsolete pre-merge migration 002,
+recreate the database and its test artifact root together. For a retained
+fixture, restore the matching 001 database and volume snapshot before
+running the current migrator.
 
 ## Operator response
 

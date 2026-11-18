@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -21,6 +22,7 @@ from uuid import UUID, uuid4
 import httpx
 import psycopg
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
@@ -36,7 +38,7 @@ from moleculeflow.settings import Settings
 from src.moleculeflow.api import jobs
 from src.moleculeflow.artifacts import local
 from src.moleculeflow.artifacts.reconcile import reconcile
-from src.moleculeflow.db import submission
+from src.moleculeflow.db import artifacts, submission
 
 pytestmark = pytest.mark.m1
 TENANT = UUID("10000000-0000-4000-8000-000000000001")
@@ -450,15 +452,45 @@ def test_t102_disk_headroom_covers_reserved_writes(
         uploaded = client.post("/v1/artifacts", headers=upload_headers(), content=b"x")
         if capacity_mib == 63:
             error(uploaded, 503)
+            assert set(seeded.root.iterdir()) == {seeded.root / INPUT.hex}
+            with psycopg.connect(seeded.admin) as conn:
+                receipt = conn.execute(
+                    "SELECT artifact_id, abandoned_at IS NOT NULL, reclaimed_at,"
+                    " staging_started_at FROM moleculeflow.input_uploads"
+                ).fetchone()
+                assert receipt is not None and receipt[1:] == (True, None, None)
             capacity_mib = 96
-            error(
-                client.post(
-                    "/v1/artifacts", headers=upload_headers("second"), content=b"x"
-                ),
-                503,
+            fresh = client.post(
+                "/v1/artifacts", headers=upload_headers("fresh"), content=b"x"
             )
+            assert fresh.status_code == 201, fresh.text
+            retry = client.post("/v1/artifacts", headers=upload_headers(), content=b"x")
+            assert retry.status_code == 201, retry.text
+            assert UUID(retry.json()["artifact_id"]) != receipt[0]
         else:
             assert uploaded.status_code == 201, uploaded.text
+
+
+def test_t102_abandonment_database_failure_keeps_reservation(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def insufficient_space(*_: object) -> None:
+        raise OSError("test unavailable headroom")
+
+    async def lost_database(*_: object) -> None:
+        raise psycopg.OperationalError("test unavailable database")
+
+    monkeypatch.setattr(local, "require_headroom", insufficient_space)
+    monkeypatch.setattr(artifacts, "abandon", lost_database)
+    with TestClient(create_app(seeded.settings)) as client:
+        error(client.post("/v1/artifacts", headers=upload_headers(), content=b"x"), 503)
+    with psycopg.connect(seeded.admin) as conn:
+        assert conn.execute(
+            "SELECT a.state, a.size_bytes, u.abandoned_at, u.staging_started_at"
+            " FROM moleculeflow.artifacts a JOIN moleculeflow.input_uploads u"
+            " ON a.id = u.artifact_id"
+        ).fetchone() == ("RESERVED", 64 << 20, None, None)
+    assert set(seeded.root.iterdir()) == {seeded.root / INPUT.hex}
 
 
 @pytest.mark.parametrize("at_byte_limit", [True, False])
@@ -586,43 +618,46 @@ def test_t102_failed_registration_or_publication_is_reclaimed(
         raise OSError("test interruption during publication")
 
     with TestClient(create_app(seeded.settings)) as client:
-        with monkeypatch.context() as patch:
+        with monkeypatch.context() as patch, psycopg.connect(seeded.admin) as blocker:
             if after_publish:
-                with psycopg.connect(seeded.admin) as conn:
-                    conn.execute("""
-                        CREATE FUNCTION public.reject_input_verification()
-                        RETURNS trigger
-                        LANGUAGE plpgsql AS $$
-                        BEGIN RAISE EXCEPTION 'test registration failure'; END $$;
-                        CREATE TRIGGER reject_input_verification BEFORE UPDATE
-                        ON moleculeflow.artifacts FOR EACH ROW
-                        WHEN (NEW.state = 'VERIFIED')
-                        EXECUTE FUNCTION public.reject_input_verification()
-                    """)
+                publish = local.publish
+
+                def block_registration(
+                    root: int, fd: int, key: str, deadline: float
+                ) -> None:
+                    publish(root, fd, key, deadline)
+                    blocker.execute(
+                        "SELECT id FROM moleculeflow.artifacts"
+                        " WHERE id = %s FOR UPDATE",
+                        (UUID(hex=key),),
+                    )
+
+                patch.setattr(local, "publish", block_registration)
             else:
                 patch.setattr(local, "publish", fail_publish)
             error(
                 client.post("/v1/artifacts", headers=upload_headers(), content=b"x"),
                 503,
             )
-        if after_publish:
-            with psycopg.connect(seeded.admin) as conn:
-                conn.execute(
-                    "DROP TRIGGER reject_input_verification ON moleculeflow.artifacts"
-                )
         key = age_upload(seeded, "upload", past_grace=False)
         assert (seeded.root / key).exists() is after_publish
         assert (seeded.root / local.temporary_name(key)).exists() is not after_publish
         assert reconcile_seeded(seeded) == (1, 0)
-        restrictive = seeded.settings.model_copy(
-            update={"tenant_artifact_bytes": len(PAYLOAD) + (64 << 20)}
-        )
-        with TestClient(create_app(restrictive)) as limited:
+        with psycopg.connect(seeded.admin, autocommit=True) as conn:
+            conn.execute(
+                "UPDATE moleculeflow.tenants SET max_artifact_bytes = %s WHERE id = %s",
+                (len(PAYLOAD) + (64 << 20), TENANT),
+            )
             error(
-                limited.post(
+                client.post(
                     "/v1/artifacts", headers=upload_headers("new-key"), content=b"x"
                 ),
                 429,
+            )
+            conn.execute(
+                "UPDATE moleculeflow.tenants"
+                " SET max_artifact_bytes = DEFAULT WHERE id = %s",
+                (TENANT,),
             )
         error(
             client.get(f"/v1/artifacts/{UUID(hex=key)}/content", headers=headers()), 404
@@ -782,6 +817,12 @@ def test_t102_writer_and_submission_roles_are_isolated(seeded: Seeded) -> None:
     assert artifact_dsn and submission_dsn
     with psycopg.connect(artifact_dsn.get_secret_value(), autocommit=True) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "UPDATE moleculeflow.artifacts SET sha256 = sha256 WHERE FALSE"
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE moleculeflow.input_uploads SET key = key WHERE FALSE")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT id FROM moleculeflow.jobs")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM moleculeflow.artifacts WHERE FALSE")
@@ -792,6 +833,408 @@ def test_t102_writer_and_submission_roles_are_isolated(seeded: Seeded) -> None:
             conn.execute(
                 "UPDATE moleculeflow.artifacts SET state = 'VERIFIED' WHERE FALSE"
             )
+
+
+def test_t102_running_app_rejects_schema_drift(seeded: Seeded) -> None:
+    with (
+        TestClient(create_app(seeded.settings)) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as conn,
+    ):
+        assert client.get("/readyz").status_code == 200
+        index = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'moleculeflow'"
+            " AND indexname = 'input_uploads_expiry'"
+        ).fetchone()
+        assert index is not None
+        conn.execute("DROP INDEX moleculeflow.input_uploads_expiry")
+        error(client.get("/readyz"), 503)
+        error(client.post("/v1/artifacts", headers=upload_headers(), content=b"x"), 503)
+        error(submit(client, seeded), 503)
+        assert set(seeded.root.iterdir()) == {seeded.root / INPUT.hex}
+        assert conn.execute(
+            "SELECT count(*) FROM moleculeflow.input_uploads"
+        ).fetchone() == (0,)
+        conn.execute(index[0])
+        assert (
+            client.post(
+                "/v1/artifacts", headers=upload_headers(), content=b"x"
+            ).status_code
+            == 201
+        )
+
+
+def test_t102_schema_drift_fences_finalization_and_reclamation(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish = local.publish
+    with psycopg.connect(seeded.admin, autocommit=True) as conn:
+        index = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'moleculeflow'"
+            " AND indexname = 'input_uploads_expiry'"
+        ).fetchone()
+        assert index is not None
+
+        def break_schema(root: int, fd: int, key: str, deadline: float) -> None:
+            publish(root, fd, key, deadline)
+            conn.execute("DROP INDEX moleculeflow.input_uploads_expiry")
+
+        with (
+            TestClient(create_app(seeded.settings)) as client,
+            monkeypatch.context() as patch,
+        ):
+            patch.setattr(local, "publish", break_schema)
+            error(
+                client.post("/v1/artifacts", headers=upload_headers(), content=b"x"),
+                503,
+            )
+            key = age_upload(seeded, "upload", past_grace=True)
+            assert (seeded.root / key).exists()
+            with pytest.raises(migrations.MigrationError, match="schema mismatch"):
+                reconcile_seeded(seeded)
+            assert (seeded.root / key).exists()
+            assert conn.execute(
+                "SELECT state FROM moleculeflow.artifacts WHERE id = %s",
+                (UUID(hex=key),),
+            ).fetchone() == ("RESERVED",)
+            conn.execute(index[0])
+        assert reconcile_seeded(seeded) == (1, 1)
+        assert not (seeded.root / key).exists()
+
+
+def test_t102_transition_credentials_enforce_writer_and_state(seeded: Seeded) -> None:
+    dsn = seeded.settings.artifact_database_dsn
+    assert dsn is not None
+    with psycopg.connect(dsn.get_secret_value(), autocommit=True) as conn:
+        for assignment in (
+            "sha256 = sha256",
+            "size_bytes = size_bytes",
+            "state = state",
+            "media_type = media_type",
+            "tenant_id = tenant_id",
+            "storage_key = storage_key",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    sql.SQL(
+                        "UPDATE moleculeflow.artifacts SET {} WHERE id = %s"
+                    ).format(sql.SQL(assignment)),
+                    (INPUT,),
+                )
+        for purpose, state in (
+            ("INPUT", "VERIFIED"),
+            ("CANDIDATE", "RESERVED"),
+            ("PUBLISHED", "VERIFIED"),
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    """
+                    INSERT INTO moleculeflow.artifacts
+                        (id, tenant_id, purpose, sha256, size_bytes, media_type,
+                         storage_key, state, verified_at)
+                    VALUES (%s, %s, %s, %s, 1, 'application/octet-stream', %s,
+                        %s, clock_timestamp())
+                    """,
+                    (uuid4(), TENANT, purpose, "a" * 64, uuid4().hex, state),
+                )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT writer_token FROM moleculeflow.input_uploads")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "UPDATE moleculeflow.input_admission_policy SET limits = limits"
+            )
+        for key in ("verified", "expired"):
+            identity, writer = uuid4(), uuid4()
+            assert conn.execute(
+                "SELECT moleculeflow.reserve_input(%s, %s, %s, %s, %s::bigint[])",
+                (
+                    TENANT,
+                    identity,
+                    writer,
+                    key,
+                    artifacts.admission_policy(seeded.settings),
+                ),
+            ).fetchone() == (201,)
+            change = "SELECT moleculeflow.transition_input(%s,%s,%s,%s,%s,%s)"
+            assert conn.execute(
+                change, (TENANT, identity, "stage", uuid4(), None, None)
+            ).fetchone() == (False,)
+            assert conn.execute(
+                change, (TENANT, identity, "stage", writer, None, None)
+            ).fetchone() == (True,)
+            assert conn.execute(
+                change, (TENANT, identity, "abandon", writer, None, None)
+            ).fetchone() == (False,)
+            assert conn.execute(
+                change, (TENANT, identity, "reclaim", None, None, None)
+            ).fetchone() == (False,)
+            finalize = (TENANT, identity, "finalize", writer, 1, "a" * 64)
+            assert conn.execute(
+                change,
+                (*finalize[:4], (64 << 20) + 1, finalize[5]),
+            ).fetchone() == (False,)
+            if key == "verified":
+                assert conn.execute(change, finalize).fetchone() == (True,)
+            else:
+                age_upload(seeded, key, past_grace=False)
+                assert conn.execute(change, finalize).fetchone() == (False,)
+                assert conn.execute(
+                    change, (TENANT, identity, "expire", None, None, None)
+                ).fetchone() == (True,)
+            assert conn.execute(change, finalize).fetchone() == (False,)
+            assert conn.execute(
+                change, (TENANT, identity, "reclaim", None, None, None)
+            ).fetchone() == (False,)
+
+
+@contextmanager
+def live_artifact_api(settings: Settings) -> Iterator[httpx.Client]:
+    app = create_app(settings)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="critical", access_log=False))
+    with socket.socket() as listener, ThreadPoolExecutor(1) as runner:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        address = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        task = runner.submit(server.run, sockets=[listener])
+        try:
+            with httpx.Client(base_url=address, trust_env=False, timeout=3) as client:
+                deadline = monotonic() + 4
+                while not server.started and monotonic() < deadline:
+                    if task.done():
+                        task.result()
+                        break
+                    Event().wait(0.01)
+                assert server.started
+                yield client
+        finally:
+            server.should_exit = True
+            task.result(8)
+
+
+@pytest.mark.parametrize(
+    "phase", ["root", "stage", "write", "fsync", "publish", "verify", "read"]
+)
+def test_t102_live_deadlines_hold_resources(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    entered, release = Event(), Event()
+    owned: list[int] = []
+    settings = seeded.settings.model_copy(
+        update={
+            "artifact_timeout_seconds": 1,
+            "upload_streams": 1,
+            "download_streams": 1,
+        }
+    )
+    operation = {
+        "root": "directory",
+        "stage": "stage",
+        "write": "write_all",
+        "fsync": "fsync",
+        "publish": "publish",
+        "verify": "verify",
+        "read": "read_input",
+    }[phase]
+    target = os if phase == "fsync" else local
+    original = getattr(target, operation)
+    path = f"/v1/artifacts/{INPUT}/content"
+    downloading = phase in {"verify", "read"}
+
+    def blocked(*args: Any, **kwargs: Any) -> Any:
+        if phase == "root" and kwargs.get("exclusive") is not False:
+            return original(*args, **kwargs)
+        if phase == "fsync" and not stat.S_ISDIR(os.fstat(args[0]).st_mode):
+            return original(*args, **kwargs)
+        if phase != "root":
+            owned.append(args[1] if phase == "publish" else args[0])
+        if phase == "publish":
+            original(*args, **kwargs)
+        entered.set()
+        assert release.wait(5)
+        for fd in owned:
+            os.fstat(fd)
+        if phase != "publish":
+            return original(*args, **kwargs)
+        return None
+
+    monkeypatch.setattr(target, operation, blocked)
+
+    def issue(client: httpx.Client) -> None:
+        start = monotonic()
+        if phase == "read":
+            with client.stream("GET", path, headers=headers()) as response:
+                assert response.status_code == 200
+                with pytest.raises(httpx.RemoteProtocolError):
+                    response.read()
+        elif downloading:
+            error(client.get(path, headers=headers()), 503)
+        else:
+            error(
+                client.post("/v1/artifacts", headers=upload_headers(), content=b"x"),
+                503,
+            )
+        elapsed = monotonic() - start
+        print(f"live {phase}: response finished at {elapsed:.3f}s with I/O gate closed")
+        assert 0.85 <= elapsed < 1.45
+        assert not release.is_set()
+
+    with live_artifact_api(settings) as client, ThreadPoolExecutor(1) as requests:
+        request = requests.submit(issue, client)
+        try:
+            assert entered.wait(3)
+            start = monotonic()
+            assert client.get("/healthz").status_code == 200
+            assert monotonic() - start < 0.4
+            request.result(2)
+            for fd in owned:
+                os.fstat(fd)
+            if phase in {"stage", "write", "fsync", "publish"}:
+                with (
+                    pytest.raises(BlockingIOError),
+                    local.directory(seeded.root, exclusive=True),
+                ):
+                    pytest.fail("writer lock released with I/O still pending")
+            if downloading:
+                error(client.get(path, headers=headers()), 503)
+            else:
+                error(
+                    client.post(
+                        "/v1/artifacts", headers=upload_headers("busy"), content=b"x"
+                    ),
+                    503,
+                )
+        finally:
+            release.set()
+        monkeypatch.undo()
+        deadline = monotonic() + 3
+        while monotonic() < deadline:
+            if downloading:
+                recovered = client.get(path, headers=headers())
+            else:
+                recovered = client.post(
+                    "/v1/artifacts", headers=upload_headers("recovered"), content=b"x"
+                )
+            if recovered.status_code in {200, 201}:
+                break
+            Event().wait(0.02)
+        else:
+            pytest.fail("stream slot was never returned")
+        with psycopg.connect(seeded.admin) as conn:
+            row = conn.execute(
+                "SELECT a.state, u.staging_started_at IS NOT NULL,"
+                " u.abandoned_at IS NOT NULL FROM moleculeflow.input_uploads u"
+                " JOIN moleculeflow.artifacts a ON a.id = u.artifact_id"
+                " WHERE u.key = 'upload'"
+            ).fetchone()
+        if downloading:
+            assert row is None
+        elif phase == "root":
+            assert row == ("TOMBSTONED", False, True)
+        else:
+            assert row == ("RESERVED", True, False)
+
+
+def test_t102_shared_policy_rejects_mismatched_process(seeded: Seeded) -> None:
+    other = seeded.settings.model_copy(update={"global_artifact_bytes": 8 << 30})
+    with api_process(seeded.settings) as authoritative, api_process(other) as mismatch:
+        assert (
+            authoritative.post(
+                "/v1/artifacts", headers=upload_headers(), content=b"x"
+            ).status_code
+            == 201
+        )
+        error(mismatch.get("/readyz"), 503)
+        error(
+            mismatch.post(
+                "/v1/artifacts", headers=upload_headers("mismatch"), content=b"x"
+            ),
+            503,
+        )
+    with psycopg.connect(seeded.admin) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM moleculeflow.input_uploads"
+        ).fetchone() == (1,)
+
+
+def test_t102_disconnect_during_publication_keeps_orphan(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published, release, detached = Event(), Event(), Event()
+    publish, close = local.publish, local.FileLease.close
+
+    def block(root: int, fd: int, key: str, deadline: float) -> None:
+        publish(root, fd, key, deadline)
+        published.set()
+        assert release.wait(5)
+        os.fstat(fd)
+
+    def observe(lease: local.FileLease, *args: Any, **kwargs: Any) -> None:
+        close(lease, *args, **kwargs)
+        detached.set()
+
+    monkeypatch.setattr(local, "publish", block)
+    monkeypatch.setattr(local.FileLease, "close", observe)
+    with live_artifact_api(seeded.settings) as client:
+        try:
+            port = client.base_url.port
+            assert port is not None
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as peer:
+                fields = upload_headers() | {"Host": "localhost", "Content-Length": "1"}
+                request = "POST /v1/artifacts HTTP/1.1\r\n" + "".join(
+                    f"{key}: {value}\r\n" for key, value in fields.items()
+                )
+                peer.sendall(request.encode() + b"\r\nx")
+                assert published.wait(3)
+                peer.shutdown(socket.SHUT_RDWR)
+            assert detached.wait(0.75)
+            with (
+                pytest.raises(BlockingIOError),
+                local.directory(seeded.root, exclusive=True),
+            ):
+                pytest.fail("directory lock closed before disconnected writer finished")
+        finally:
+            release.set()
+    key = age_upload(seeded, "upload", past_grace=True)
+    assert (seeded.root / key).exists()
+    assert reconcile_seeded(seeded) == (1, 1)
+    assert not (seeded.root / key).exists()
+
+
+def test_t102_repeated_cancellation_does_not_release_file_lease(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        entered = asyncio.Event()
+        release = Event()
+        loop = asyncio.get_running_loop()
+        async with local.FileWorkers(1) as workers:
+            slot = asyncio.BoundedSemaphore(1)
+            lease = await workers.acquire(slot)
+            fd = await lease.run(lease.open_writer, tmp_path)
+
+            def wait_on_fd() -> None:
+                loop.call_soon_threadsafe(entered.set)
+                assert release.wait(4)
+                os.fstat(fd)
+
+            task = asyncio.create_task(lease.run(wait_on_fd))
+            try:
+                async with asyncio.timeout(2):
+                    await entered.wait()
+                task.cancel()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                lease.close()
+                lease.close()
+                with pytest.raises(BlockingIOError):
+                    await workers.acquire(slot)
+                os.fstat(fd)
+            finally:
+                lease.close()
+                release.set()
+            await workers.drained.wait()
+            with pytest.raises(OSError):
+                os.fstat(fd)
+
+    asyncio.run(exercise())
 
 
 def test_t102_upgrades_validated_001_and_rolls_back_failed_002(
@@ -837,6 +1280,18 @@ def test_t102_upgrades_validated_001_and_rolls_back_failed_002(
             assert not migrations.migrate(conn)
             assert conn.execute(ledger).fetchall() == migrations.SUPPORTED
             assert client.get("/readyz").status_code == 200
+            set_checksum = (
+                "UPDATE moleculeflow_meta.schema_migrations SET checksum_sha256 = %s"
+                " WHERE version = 2"
+            )
+            conn.execute(
+                set_checksum,
+                ("e276b139f41ceb32f6e135fc3768f5df5f88fdff4ab114745cffb92ec7de8da5",),
+            )
+            error(client.get("/readyz"), 503)
+            with pytest.raises(migrations.MigrationError, match="checksum mismatch"):
+                migrations.migrate(conn)
+            conn.execute(set_checksum, (migrations.SUPPORTED[2][1],))
             conn.execute("DROP INDEX moleculeflow.input_uploads_expiry")
             error(client.get("/readyz"), 503)
             with pytest.raises(migrations.MigrationError, match="schema mismatch"):
@@ -1138,21 +1593,24 @@ def test_tenant_isolation_and_invalid_references(seeded: Seeded) -> None:
             )
 
 
-def test_atomic_rollback_after_event_insert_failure(seeded: Seeded) -> None:
-    with psycopg.connect(seeded.admin, connect_timeout=3) as conn:
-        conn.execute("""
-            CREATE FUNCTION public.reject_test_event() RETURNS trigger
-            LANGUAGE plpgsql AS
-            $$ BEGIN RAISE EXCEPTION 'test event failure'; END $$;
-            CREATE TRIGGER reject_test_event BEFORE INSERT ON moleculeflow.events
-                FOR EACH ROW EXECUTE FUNCTION public.reject_test_event()
-        """)
+def test_atomic_rollback_after_event_insert_failure(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    persist = submission.persist
+
+    async def fail_after_insert(
+        cursor: submission.Cursor, tenant: UUID, key: str, prepared: submission.Prepared
+    ) -> dict[str, Any]:
+        await persist(cursor, tenant, key, prepared)
+        await cursor.execute("SELECT 1 / 0")
+        pytest.fail("fault SQL unexpectedly succeeded")
+
     with TestClient(create_app(seeded.settings)) as client:
-        error(submit(client, seeded), 503)
+        with monkeypatch.context() as patch:
+            patch.setattr(submission, "persist", fail_after_insert)
+            error(submit(client, seeded), 503)
         assert seeded.counts() == (0, 0, 0, 0)
         print("event failure left zero jobs, manifests, input rows, keys and events")
-        with psycopg.connect(seeded.admin, connect_timeout=3) as conn:
-            conn.execute("DROP TRIGGER reject_test_event ON moleculeflow.events")
         assert submit(client, seeded).status_code == 201
     assert seeded.counts() == (1, 1, 1, 1)
 

@@ -1,8 +1,8 @@
 import asyncio
 import logging
-import os
 import re
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from hashlib import sha256
 from uuid import UUID
 
@@ -57,6 +57,7 @@ async def receive_input(
     expected: str | None,
     chunk_size: int,
     deadline: float,
+    lease: local.FileLease,
     fd: int | None = None,
 ) -> tuple[int, str]:
     digest = sha256()
@@ -83,7 +84,7 @@ async def receive_input(
                         raise SubmissionError(
                             422, "VALIDATION_FAILED", "Archive input is unsupported."
                         )
-                await local.file_io(local.write_all, fd, data, deadline)
+                await lease.run(local.write_all, fd, data, deadline)
     if clock() >= deadline:
         raise TimeoutError
     actual = digest.hexdigest()
@@ -94,6 +95,30 @@ async def receive_input(
     return size, actual
 
 
+async def publish_input(
+    request: Request,
+    lease: local.FileLease,
+    root_fd: int,
+    fd: int,
+    key: str,
+    deadline: float,
+) -> None:
+    write = asyncio.create_task(lease.run(local.publish, root_fd, fd, key, deadline))
+    disconnected = asyncio.ensure_future(request.receive())
+    try:
+        done, _ = await asyncio.wait(
+            (write, disconnected), return_when=asyncio.FIRST_COMPLETED
+        )
+        if disconnected in done:
+            disconnected.result()
+            raise ClientDisconnect
+        write.result()
+    finally:
+        disconnected.cancel()
+        write.cancel()
+        await asyncio.gather(disconnected, write, return_exceptions=True)
+
+
 class InputDownload(StreamingResponse):
     def __init__(
         self,
@@ -102,11 +127,11 @@ class InputDownload(StreamingResponse):
         digest: str,
         deadline: float,
         chunk_size: int,
-        slot: asyncio.BoundedSemaphore,
+        lease: local.FileLease,
     ) -> None:
         self.fd = fd
         self.deadline = deadline
-        self.slot = slot
+        self.lease = lease
         super().__init__(
             self.content(size, chunk_size),
             media_type=artifacts.MEDIA_TYPE,
@@ -116,7 +141,9 @@ class InputDownload(StreamingResponse):
     async def content(self, size: int, chunk_size: int) -> AsyncIterator[bytes]:
         remaining = size
         while remaining:
-            chunk = await local.file_io(os.read, self.fd, min(chunk_size, remaining))
+            chunk = await self.lease.run(
+                local.read_input, self.fd, min(chunk_size, remaining)
+            )
             if not chunk:
                 raise OSError("artifact truncated during transfer")
             remaining -= len(chunk)
@@ -124,14 +151,20 @@ class InputDownload(StreamingResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
+            if asyncio.get_running_loop().time() >= self.deadline:
+                await error_response(
+                    SubmissionError(503, "STORAGE_UNAVAILABLE", UNAVAILABLE)
+                )(scope, receive, send)
+                return
             async with asyncio.timeout_at(self.deadline):
                 await super().__call__(scope, receive, send)
         finally:
-            os.close(self.fd)
-            self.slot.release()
+            self.lease.close()
 
 
-def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
+def artifact_router(
+    config: Settings, pool: Pool | None, workers: local.FileWorkers
+) -> APIRouter:
     router = APIRouter()
     tokens = load_tenant_tokens(config.tenant_tokens)
     uploads = asyncio.BoundedSemaphore(config.upload_streams)
@@ -140,14 +173,16 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
 
     @router.post("/v1/artifacts", operation_id="uploadInput", response_model=None)
     async def upload(request: Request) -> JSONResponse:
-        held = False
+        lease: local.FileLease | None = None
+        prewrite: artifacts.Reservation | None = None
 
         async def acquire() -> None:
-            nonlocal held
-            if uploads.locked():
-                raise SubmissionError(503, "OVERLOADED", "Upload streams are busy.")
-            await uploads.acquire()
-            held = True
+            nonlocal lease
+            lease = await workers.acquire(uploads)
+
+        async def abandon() -> None:
+            assert pool is not None and prewrite is not None
+            await artifacts.abandon(pool, tenant, prewrite)
 
         try:
             tenant = authenticate(request, tokens)
@@ -176,6 +211,7 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                 receipt = await artifacts.reserve(
                     pool, config, tenant, keys[0], media, acquire
                 )
+                assert lease is not None
                 if isinstance(receipt, dict):
                     size, digest = await receive_input(
                         request,
@@ -183,6 +219,7 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                         expected,
                         config.artifact_chunk_bytes,
                         deadline,
+                        lease,
                     )
                     if (size, digest, media) != (
                         receipt["size_bytes"],
@@ -197,23 +234,35 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                     return JSONResponse(
                         status_code=200, content=artifacts.response(receipt)
                     )
-                with local.directory(root, exclusive=False) as directory:
-                    pending_bytes = await artifacts.check_writer(pool, tenant, receipt)
-                    await local.file_io(
-                        local.require_headroom, directory, pending_bytes
+                prewrite = receipt
+                try:
+                    directory = await lease.run(lease.open_writer, root)
+                    pending_bytes = await artifacts.check_writer(
+                        pool, tenant, receipt.identity
                     )
-                    with local.stage(directory, receipt.hex) as fd:
-                        size, digest = await receive_input(
-                            request,
-                            config.max_input_bytes,
-                            expected,
-                            config.artifact_chunk_bytes,
-                            deadline,
-                            fd,
-                        )
-                        await local.file_io(
-                            local.publish, directory, fd, receipt.hex, deadline
-                        )
+                    await lease.run(local.require_headroom, directory, pending_bytes)
+                except OSError:
+                    with suppress(*DEPENDENCY_ERRORS):
+                        await abandon()
+                        prewrite = None
+                    raise
+                await artifacts.begin_staging(pool, tenant, receipt)
+                prewrite = None
+                fd = await lease.run(lease.open_stage, directory, receipt.identity.hex)
+                size, digest = await receive_input(
+                    request,
+                    config.max_input_bytes,
+                    expected,
+                    config.artifact_chunk_bytes,
+                    deadline,
+                    lease,
+                    fd,
+                )
+                await publish_input(
+                    request, lease, directory, fd, receipt.identity.hex, deadline
+                )
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError
                 metadata = await artifacts.finalize(pool, tenant, receipt, size, digest)
                 return JSONResponse(status_code=201, content=metadata)
         except SubmissionError as error:
@@ -228,8 +277,8 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                 SubmissionError(503, "STORAGE_UNAVAILABLE", UNAVAILABLE)
             )
         finally:
-            if held:
-                uploads.release()
+            if lease is not None:
+                lease.close(abandon if prewrite is not None else None)
         if request.scope.get("http_version", "1.1").startswith("1."):
             result.headers["Connection"] = "close"
         return result
@@ -242,8 +291,7 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
     async def download(
         artifact_id: str, request: Request
     ) -> JSONResponse | InputDownload:
-        fd: int | None = None
-        held = False
+        lease: local.FileLease | None = None
         try:
             tenant = authenticate(request, tokens)
             try:
@@ -259,18 +307,12 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
             )
             async with asyncio.timeout_at(deadline):
                 row = await artifacts.verified(pool, tenant, identity)
-                if downloads.locked():
-                    raise SubmissionError(
-                        503, "OVERLOADED", "Download streams are busy."
-                    )
-                await downloads.acquire()
-                held = True
+                lease = await workers.acquire(downloads)
                 try:
                     if row["object_version"] is not None:
                         raise OSError("unexpected object version")
-                    with local.directory(root) as directory:
-                        fd = local.open_input(directory, row["storage_key"])
-                    await local.file_io(
+                    fd = await lease.run(lease.open_input, root, row["storage_key"])
+                    await lease.run(
                         local.verify,
                         fd,
                         row["size_bytes"],
@@ -295,10 +337,9 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                 row["sha256"],
                 deadline,
                 config.artifact_chunk_bytes,
-                downloads,
+                lease,
             )
-            fd = None
-            held = False
+            lease = None
             return response
         except SubmissionError as error:
             return error_response(error)
@@ -308,9 +349,7 @@ def artifact_router(config: Settings, pool: Pool | None) -> APIRouter:
                 SubmissionError(503, "STORAGE_UNAVAILABLE", UNAVAILABLE)
             )
         finally:
-            if fd is not None:
-                os.close(fd)
-            if held:
-                downloads.release()
+            if lease is not None:
+                lease.close()
 
     return router

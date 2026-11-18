@@ -1,13 +1,19 @@
+from __future__ import annotations
+
 import asyncio
+import logging
 import os
 import re
 import stat
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from time import monotonic
+from types import TracebackType
+from typing import Any, Self
 
 if sys.platform == "linux":
     import fcntl
@@ -31,6 +37,7 @@ ARCHIVE_SIGNATURES = (
 )
 PREFIX_SIZE = max(offset + len(value) for offset, value in ARCHIVE_SIGNATURES)
 DISK_HEADROOM = 10 << 30
+logger = logging.getLogger(__name__)
 
 
 def is_archive(prefix: bytearray) -> bool:
@@ -39,24 +46,123 @@ def is_archive(prefix: bytearray) -> bool:
     )
 
 
-async def file_io[**P, T](
-    operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
-) -> T:
-    # Keep the descriptor and its lock alive while the kernel finishes the call.
-    task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
+class FileWorkers:
+    def __init__(self, capacity: int) -> None:
+        self.executor = ThreadPoolExecutor(
+            max_workers=capacity, thread_name_prefix="artifact"
+        )
+        self.slots = asyncio.BoundedSemaphore(capacity)
+        self.drained = asyncio.Event()
+        self.drained.set()
+        self.active = 0
+        self.closing = False
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        self.closing = True
+        await self.drained.wait()
+        self.executor.shutdown(wait=False)
+
+    async def acquire(self, limit: asyncio.BoundedSemaphore) -> FileLease:
+        if self.closing or self.slots.locked() or limit.locked():
+            raise BlockingIOError("artifact I/O capacity exhausted")
+        await self.slots.acquire()
+        await limit.acquire()
+        self.active += 1
+        self.drained.clear()
+        return FileLease(self, limit)
+
+    def release(self, limit: asyncio.BoundedSemaphore) -> None:
+        self.slots.release()
+        limit.release()
+        self.active -= 1
+        if not self.active:
+            self.drained.set()
+
+
+class FileLease:
+    def __init__(self, workers: FileWorkers, limit: asyncio.BoundedSemaphore) -> None:
+        self.workers = workers
+        self.limit = limit
+        self.loop = asyncio.get_running_loop()
+        self.files = ExitStack()
+        self.pending: Future[Any] | None = None
+        self.closed = False
+
+    async def run[**P, T](
+        self, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T:
+        if self.closed or (self.pending is not None and not self.pending.done()):
+            raise RuntimeError("artifact I/O lease already in use")
+        work = self.workers.executor.submit(operation, *args, **kwargs)
+        self.pending = work
+        result = asyncio.wrap_future(work)
+        result.add_done_callback(
+            lambda future: future.exception() if not future.cancelled() else None
+        )
+        return await asyncio.shield(result)
+
+    def close(self, after: Callable[[], Awaitable[None]] | None = None) -> None:
+        if self.closed:
+            return
+        self.closed = True
+
+        def release() -> None:
+            if after is None:
+                self.workers.release(self.limit)
+                return
+
+            async def finish() -> None:
+                try:
+                    await after()
+                except Exception as error:
+                    logger.warning(
+                        "Artifact post-I/O cleanup failed: %s", type(error).__name__
+                    )
+                finally:
+                    self.workers.release(self.limit)
+
+            self.loop.create_task(finish())
+
+        def cleanup() -> None:
             try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-            except OSError:
-                break
-        with suppress(OSError, TimeoutError):
-            task.result()
-        raise
+                self.files.close()
+            except Exception as error:
+                logger.warning("Artifact I/O cleanup failed: %s", type(error).__name__)
+            finally:
+                with suppress(RuntimeError):
+                    self.loop.call_soon_threadsafe(release)
+
+        if self.pending is not None and not self.pending.done():
+            self.pending.add_done_callback(
+                lambda _: self.workers.executor.submit(cleanup)
+            )
+        else:
+            self.workers.executor.submit(cleanup)
+
+    def open_input(self, root: Path, key: str) -> int:
+        with directory(root) as root_fd:
+            fd = open_input(root_fd, key)
+            self.files.callback(os.close, fd)
+            return fd
+
+    def open_writer(self, root: Path) -> int:
+        return self.files.enter_context(directory(root, exclusive=False))
+
+    def open_stage(self, root_fd: int, key: str) -> int:
+        return self.files.enter_context(stage(root_fd, key))
+
+
+def discard_input(root: Path, key: str) -> None:
+    with directory(root, exclusive=True) as root_fd:
+        discard(root_fd, key)
 
 
 @contextmanager
@@ -146,6 +252,10 @@ def open_input(root_fd: int, key: str) -> int:
     if STORAGE_KEY.fullmatch(key) is None:
         raise OSError("invalid local storage identity")
     return os.open(key, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+
+
+def read_input(fd: int, size: int) -> bytes:
+    return os.read(fd, size)
 
 
 def verify(fd: int, size: int, expected: str, chunk_size: int, deadline: float) -> None:

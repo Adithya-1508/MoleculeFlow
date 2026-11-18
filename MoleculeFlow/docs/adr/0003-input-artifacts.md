@@ -63,6 +63,29 @@ and charge verified actual sizes, reservations, and unreclaimed tombstones.
 Before writing, check available filesystem space against the 10 GiB floor
 plus all outstanding reservation charges. Each later writer sees earlier
 reservations or their already-published bytes on the filesystem.
+After passing that check, commit a stage-start marker before attempting file
+creation. A writer can abandon an exact reservation with no stage-start
+marker. Abandonment fences the writer, retains the receipt and storage
+identity, and promptly releases the charge. A retry uses a new identity.
+An uncertain marker commit or file operation retains accounting until safe
+reclamation. Abandonment and reclamation have separate timestamps.
+
+The artifact credential can execute guarded reservation and transition
+routines. The routines enforce ownership, state, writer token, expiry and
+reserved size. The credential has read access to the metadata it needs and
+no direct artifact or receipt writes. Worker-side filesystem publication
+and deletion remain the service's responsibility. Every API mutation checks
+the current migration ledger and catalog under the shared migration lock.
+
+API filesystem calls run in a bounded worker pool. The request deadline
+ends the HTTP exchange while a blocked syscall may continue. Before headers
+the API returns 503. Once headers have been sent, a timed-out transfer ends
+with an incomplete body. A lease retains the descriptor, lock and capacity
+until its outstanding operation and cleanup finish. A timed-out writer
+leaves any late-published bytes as a charged orphan. Graceful shutdown stops
+admissions and drains filesystem leases. The supervisor can terminate the
+process if a kernel call never returns. Ordinary orphan reconciliation
+handles uncertain on-disk state after restart.
 Publish using a temporary file and an atomic no-clobber hard link. The staging
 and final names refer to the same inode during publication. Fsync file and
 directory before the transaction records verified metadata. The finalizer
@@ -92,3 +115,8 @@ the prior schema and applies the new SQL transactionally. Rolling back the
 application to T101 requires stopping traffic and restoring its matching
 database snapshot and artifact volume together. Reconcile any acknowledgments
 since the snapshot before reopening.
+
+Migration 002 was corrected before release. An installation containing the
+earlier PR checksum fails migration and readiness checks. Recreate a
+disposable pre-merge database and its test artifact root together, or restore
+the matching version 001 database and artifact snapshot before upgrading.

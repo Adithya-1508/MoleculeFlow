@@ -2,8 +2,7 @@
 
 Updated 2026-11-16. T001–T003 are complete and the M0 technical gates passed.
 The [M0 acceptance assessment](m0-acceptance.md) records the decision basis
-for owner sign-off on the v0.1.0 foundation candidate. The next planned
-milestone is M1 durable lifecycle.
+for the v0.1.0 foundation candidate.
 
 Updated 2026-11-18 for T101. The owner accepted durable submission and
 migration 001. The changes merged in [PR #7](https://github.com/Adithya-1508/MoleculeFlow/pull/7)
@@ -17,15 +16,21 @@ The owner accepted T102. [PR #8](https://github.com/Adithya-1508/MoleculeFlow/pu
 merged at `2581cf5c7cbd1359d1be6ecba20dc64aaa0a00c2`.
 [Post-merge deterministic CI](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44345979809)
 passed against the 144-test baseline. See the [T102 report](t102-verification.md).
-T103 passed [local verification](t103-verification.md) with 162 tests.
-Independent review and owner acceptance remain open.
+The owner accepted T103 after independent review. [PR #9](https://github.com/Adithya-1508/MoleculeFlow/pull/9)
+merged at `184d8c22194cfdee7fce3617ee28a6538c2c9de6`. The
+[post-merge deterministic run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44731509614)
+passed 173 tests. The [T103 report](t103-verification.md) preserves the review
+and remediation results. The [M1 acceptance assessment](m1-acceptance.md)
+records the consolidated verification. Owner milestone sign-off and release
+authorization remain pending. M2 remains planned.
 
 - **Ratified.** C1–C8 with C2 clarified, D01–D02, Apache-2.0, the pinned
   Spec Kit workflow, approved Python 3.12 toolchain and CPU-only resource
   budget. See the [A01 record](../architecture/decisions.md#a01-record).
 - **Contracts.** T003 ships metadata-only migration 000 and exact
-  version/checksum readiness. Migration 001 and lifecycle storage start in M1.
-  Atomic expiry and LEASE_RENEWED writes are part of the future renewal contract.
+  version/checksum readiness. M1 applies migrations 001–003 for durable
+  lifecycle storage, input artifacts and job query/cancellation. Atomic expiry
+  and LEASE_RENEWED writes belong to the future worker renewal contract.
 - **Evidence.** [Phase 0.1 verification](phase-0.1-verification.md) records the
   planning checks, Spec Kit analysis, environment probes and changed files.
   [T001 verification](t001-verification.md) records the Ubuntu WSL2 acceptance

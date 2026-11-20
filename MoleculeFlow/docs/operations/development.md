@@ -309,6 +309,22 @@ Use the model's actual metadata and license. An enabled entry with missing
 or invalid metadata makes the catalog return `503 STORAGE_UNAVAILABLE`
 until corrected. Detailed validation input is excluded from diagnostics.
 
-## Operator response
+## M1 acceptance workflow
+
+Run the [M1 quickstart](../../specs/002-job-lifecycle/quickstart.md) in a
+fresh disposable Compose project and use a native Linux filesystem. See the
+[M1 acceptance assessment](m1-acceptance.md) for the verified 000–003 ledger,
+regression results and sampled service memory. The bounded M1 deployment uses
+one loopback API, one PostgreSQL service and one Linux-local artifact root.
+Keep the same cursor key and durable storage across restarts.
+
+For M1, inspect active-job and artifact quota separately. Queued cancellation
+releases an active-job slot after commit while retaining verified input bytes
+and their storage charge. Run the bounded reconciler with its dedicated
+credential to reclaim eligible unfinished uploads. Restore a compatible
+database snapshot and the matching artifact root together, then reconcile
+acknowledgments since the snapshot before reopening admission.
+
+## Future execution operator response
 
 Queue age increases: check eligible pool capacity, blocked devices, reaper age and database wait. Rate-limit admission before adding workers if the DB is saturated. Orphan volume grows: inspect upload failures and tombstone/delete backlog. Lease expires: inspect runtime and heartbeat path, confirm supervisor exit and leave the physical slot quarantined until verified. Restore: stop admission and workers, restore DB and exact referenced artifact versions, verify checksums and result/attempt consistency, fence pre-restore worker sessions, then reopen traffic. Test readiness before resuming jobs.

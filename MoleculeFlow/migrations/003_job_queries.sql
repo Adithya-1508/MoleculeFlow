@@ -7,6 +7,11 @@ DECLARE
     current_state text;
     cancelled_at timestamptz;
 BEGIN
+    -- Same database-scoped lock as moleculeflow.migrations.MIGRATION_LOCK.
+    IF NOT pg_try_advisory_xact_lock_shared(5579797646051470437) THEN
+        RAISE EXCEPTION 'migration in progress' USING ERRCODE = 'lock_not_available';
+    END IF;
+
     IF NOT EXISTS (
         SELECT 1 FROM moleculeflow.lock_tenant(p_tenant) WHERE active
     ) THEN

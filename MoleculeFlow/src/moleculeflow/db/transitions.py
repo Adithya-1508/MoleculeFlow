@@ -73,7 +73,7 @@ async def get_job(
                 "SELECT moleculeflow.cancel_queued_job(%s, %s) AS outcome",
                 (tenant, job),
             )
-            outcome = (await cursor.fetchone() or {})["outcome"]
+            outcome = (await cursor.fetchone() or {}).get("outcome")
             if outcome == "FORBIDDEN":
                 raise forbidden()
             if outcome == "NOT_FOUND":
@@ -82,6 +82,8 @@ async def get_job(
                 raise SubmissionError(
                     409, "JOB_STATE_CONFLICT", "Job cannot be cancelled."
                 )
+            if outcome != "CANCELLED":
+                raise migrations.MigrationError("unexpected cancellation outcome")
         else:
             await require_active(cursor, tenant)
         await cursor.execute(

@@ -13,6 +13,7 @@ from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from queue import Queue
+from secrets import token_hex
 from tempfile import NamedTemporaryFile
 from threading import Barrier, Event
 from time import monotonic
@@ -818,6 +819,319 @@ def test_t103_migration_rollback_and_rerun(
         assert migrations.migrate(db)
         assert not migrations.migrate(db)
         assert db.execute(migrations.READ_LEDGER).fetchall() == migrations.SUPPORTED
+
+
+CANCEL_ROUTINE = "moleculeflow.cancel_queued_job(uuid,uuid)"
+REVIEWED_003 = "7aff7e21a9d5a29964081fb07d673cf21a6b16990efe87299452d75f8ed3f0cb"
+
+
+def cancellation_snapshot(
+    db: psycopg.Connection[tuple[Any, ...]], job: str
+) -> tuple[Any, ...]:
+    row = db.execute(
+        """
+        SELECT j.state, j.fence, j.terminal_at, k.expires_at,
+               count(e.id), count(e.id) FILTER (WHERE e.type = 'JOB_CANCELLED')
+        FROM moleculeflow.jobs AS j
+        JOIN moleculeflow.submission_keys AS k ON k.job_id = j.id
+        LEFT JOIN moleculeflow.events AS e ON e.job_id = j.id
+        WHERE j.id = %s GROUP BY j.id, k.expires_at
+    """,
+        (job,),
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def test_t103_review_direct_cancellation_coordinates_migration(seeded: Seeded) -> None:
+    assert seeded.settings.database_dsn is not None
+    with (
+        live_artifact_api(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as owner,
+        psycopg.connect(
+            seeded.settings.database_dsn.get_secret_value(), autocommit=True
+        ) as submission_login,
+    ):
+        response = submit(client, seeded)
+        assert response.status_code == 201
+        job = response.json()["job_id"]
+        path = response.headers["Location"] + "/cancel"
+        payload = {"reason": "fixture"}
+        initial = cancellation_snapshot(owner, job)
+        assert submission_login.execute("SELECT session_user").fetchone() == (
+            "moleculeflow_submission",
+        )
+        submission_login.execute("SET statement_timeout = '2s'")
+        with owner.transaction():
+            owner.execute(
+                "SELECT pg_advisory_xact_lock(%s)", (migrations.MIGRATION_LOCK,)
+            )
+            error(
+                client.post(path, headers=headers(), json=payload),
+                503,
+                "STORAGE_UNAVAILABLE",
+            )
+            direct_result = None
+            try:
+                direct_result = submission_login.execute(
+                    "SELECT moleculeflow.cancel_queued_job(%s, %s)", (TENANT, job)
+                ).fetchone()
+            except psycopg.errors.LockNotAvailable:
+                pass
+            unchanged = cancellation_snapshot(owner, job) == initial
+            print(
+                f"Direct cancellation during migration: {direct_result!r}, "
+                f"lifecycle unchanged={unchanged}"
+            )
+            assert direct_result is None and unchanged
+        final = client.post(path, headers=headers(), json=payload)
+        assert final.status_code == 200 and final.json()["state"] == "CANCELLED"
+        after = cancellation_snapshot(owner, job)
+        assert after[:2] == ("CANCELLED", initial[1] + 1)
+        assert after[3] == after[2] + timedelta(hours=24)
+        assert after[4:] == (2, 1)
+        assert client.post(path, headers=headers(), json=payload).json() == final.json()
+        assert cancellation_snapshot(owner, job) == after
+
+
+@contextmanager
+def cancellation_test_roles(
+    db: psycopg.Connection[tuple[Any, ...]], admin: str
+) -> Iterator[tuple[sql.Identifier, sql.Identifier, str]]:
+    suffix = uuid4().hex
+    login_name = f"t103_login_{suffix}"
+    login = sql.Identifier(login_name)
+    bridge = sql.Identifier(f"t103_bridge_{suffix}")
+    password = token_hex(24)
+    db.execute(
+        sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(login, sql.Literal(password))
+    )
+    try:
+        db.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(bridge))
+        yield login, bridge, make_conninfo(admin, user=login_name, password=password)
+    finally:
+        db.execute(sql.SQL("DROP OWNED BY {}").format(login))
+        db.execute(sql.SQL("DROP ROLE {}, {}").format(login, bridge))
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        "execute",
+        "grant-option",
+        "submission-grant-option",
+        "public",
+        "inherit-only",
+        "set-only",
+        "indirect-set",
+        "set-to-inheriting-role",
+    ],
+)
+def test_t103_review_cancellation_acl_drift(seeded: Seeded, drift: str) -> None:
+    with (
+        live_artifact_api(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        assert client.get("/readyz").status_code == 200
+        response = submit(client, seeded)
+        assert response.status_code == 201
+        job = response.json()["job_id"]
+        path = response.headers["Location"]
+        payload = {"reason": "fixture"}
+        initial = cancellation_snapshot(db, job)
+        with cancellation_test_roles(db, seeded.admin) as (login, bridge, login_dsn):
+            submission_role = sql.Identifier("moleculeflow_submission")
+            routine = sql.SQL(CANCEL_ROUTINE)
+            grantee: sql.Composable = login
+            set_target = None
+            if drift in {
+                "execute",
+                "grant-option",
+                "submission-grant-option",
+                "public",
+            }:
+                if drift == "public":
+                    grantee = sql.SQL("PUBLIC")
+                elif drift == "submission-grant-option":
+                    grantee = submission_role
+                grant_option = (
+                    sql.SQL(" WITH GRANT OPTION")
+                    if drift in {"grant-option", "submission-grant-option"}
+                    else sql.SQL("")
+                )
+                db.execute(
+                    sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}{}").format(
+                        routine, grantee, grant_option
+                    )
+                )
+                db.execute(
+                    sql.SQL("GRANT USAGE ON SCHEMA moleculeflow TO {}").format(login)
+                )
+            elif drift == "inherit-only":
+                db.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+                        submission_role, login
+                    )
+                )
+            elif drift == "set-only":
+                db.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                        submission_role, login
+                    )
+                )
+                set_target = submission_role
+            else:
+                db.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                        bridge, login
+                    )
+                )
+                if drift == "indirect-set":
+                    db.execute(
+                        sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                            submission_role, bridge
+                        )
+                    )
+                    set_target = submission_role
+                else:
+                    db.execute(
+                        sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+                            submission_role, bridge
+                        )
+                    )
+                    set_target = bridge
+            try:
+                privilege = (
+                    "SELECT has_function_privilege(current_user, p.oid, %s)"
+                    " FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+                    " WHERE n.nspname = 'moleculeflow'"
+                    " AND p.proname = 'cancel_queued_job'"
+                )
+                if drift == "submission-grant-option":
+                    assert seeded.settings.database_dsn is not None
+                    login_dsn = seeded.settings.database_dsn.get_secret_value()
+                with psycopg.connect(login_dsn) as principal:
+                    if set_target is not None:
+                        assert principal.execute(
+                            privilege, ("EXECUTE",)
+                        ).fetchone() == (False,)
+                        principal.execute(sql.SQL("SET ROLE {}").format(set_target))
+                    permission = (
+                        "EXECUTE WITH GRANT OPTION"
+                        if drift in {"grant-option", "submission-grant-option"}
+                        else "EXECUTE"
+                    )
+                    assert principal.execute(privilege, (permission,)).fetchone() == (
+                        True,
+                    )
+                readiness = client.get("/readyz")
+                print(
+                    f"ACL fixture {drift}: login authority confirmed, "
+                    f"readiness={readiness.status_code}"
+                )
+                error(readiness, 503, "STORAGE_UNAVAILABLE")
+                error(client.get(path, headers=headers()), 503, "STORAGE_UNAVAILABLE")
+                error(
+                    client.get("/v1/jobs", headers=headers()),
+                    503,
+                    "STORAGE_UNAVAILABLE",
+                )
+                error(
+                    client.post(path + "/cancel", headers=headers(), json=payload),
+                    503,
+                    "STORAGE_UNAVAILABLE",
+                )
+                assert cancellation_snapshot(db, job) == initial
+                with pytest.raises(migrations.MigrationError, match="privileges"):
+                    migrations.migrate(db)
+            finally:
+                if drift == "public":
+                    db.execute(
+                        sql.SQL("REVOKE EXECUTE ON FUNCTION {} FROM PUBLIC").format(
+                            routine
+                        )
+                    )
+                if drift == "submission-grant-option":
+                    db.execute(
+                        sql.SQL(
+                            "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION {} FROM {}"
+                        ).format(routine, submission_role)
+                    )
+        assert not migrations.migrate(db)
+        assert client.get("/readyz").status_code == 200
+        assert (
+            client.post(path + "/cancel", headers=headers(), json=payload).status_code
+            == 200
+        )
+        assert cancellation_snapshot(db, job)[4:] == (2, 1)
+
+
+def test_t103_review_default_acl_blocks_migration(database: tuple[str, str]) -> None:
+    admin, name = database
+    reader = make_conninfo(
+        os.environ["MOLECULEFLOW_TEST_READER_DSN"], dbname=name, port=compose_port()
+    )
+    with psycopg.connect(admin, autocommit=True) as db:
+        with db.transaction():
+            db.execute("SET LOCAL search_path = pg_catalog")
+            for path, (version, digest) in zip(
+                (
+                    migrations.BOOTSTRAP_PATH,
+                    migrations.LIFECYCLE_PATH,
+                    migrations.INPUT_UPLOADS_PATH,
+                ),
+                migrations.SUPPORTED[:3],
+                strict=True,
+            ):
+                db.execute(path.read_text())
+                db.execute(
+                    "INSERT INTO moleculeflow_meta.schema_migrations"
+                    " (version, checksum_sha256) VALUES (%s,%s)",
+                    (version, digest),
+                )
+        with cancellation_test_roles(db, admin) as (login, _, _):
+            default_grant = sql.SQL(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA moleculeflow"
+                " GRANT EXECUTE ON FUNCTIONS TO {}"
+            ).format(login)
+            db.execute(default_grant)
+            rejected = False
+            try:
+                migrations.migrate(db)
+            except migrations.MigrationError as failure:
+                assert "privileges" in str(failure)
+                rejected = True
+            print(f"Default EXECUTE fixture: migration rejected={rejected}")
+            assert rejected
+            assert (
+                db.execute(migrations.READ_LEDGER).fetchall()
+                == migrations.SUPPORTED[:3]
+            )
+            assert db.execute(
+                "SELECT to_regprocedure(%s), to_regclass(%s)",
+                (CANCEL_ROUTINE, "moleculeflow.jobs_tenant_state_listing"),
+            ).fetchone() == (None, None)
+            assert db.execute("SELECT count(*) FROM pg_default_acl").fetchone() == (1,)
+        with live_artifact_api(Settings(database_dsn=SecretStr(reader))) as client:
+            error(client.get("/readyz"), 503, "STORAGE_UNAVAILABLE")
+            assert migrations.migrate(db)
+            assert not migrations.migrate(db)
+            assert client.get("/readyz").status_code == 200
+
+
+def test_t103_review_rejects_obsolete_003(seeded: Seeded) -> None:
+    with (
+        live_artifact_api(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        db.execute(
+            "UPDATE moleculeflow_meta.schema_migrations"
+            " SET checksum_sha256 = %s WHERE version = 3",
+            (REVIEWED_003,),
+        )
+        with pytest.raises(migrations.MigrationError, match="checksum mismatch"):
+            migrations.migrate(db)
+        error(client.get("/readyz"), 503, "STORAGE_UNAVAILABLE")
 
 
 def upload_headers(

@@ -284,8 +284,16 @@ running the current migrator.
 
 ## T103 job query and cancellation
 
-Run the migrator through 003 before starting the API. Preserve the same
-operator-provisioned Fernet key across replica and process restarts. Use
+Run the migrator through 003 before starting the API. The migration runner
+rejects the obsolete PR #9 review checksum. Restore a matching 002 database and
+artifact snapshot for retained fixtures, or recreate disposable fixtures,
+before applying the corrected migration. Resolve unexpected default
+function grants and role inheritance or `SET ROLE` access to cancellation
+before retrying. The migrator and readiness report privilege drift without
+changing operator-managed grants.
+
+Preserve the same operator-provisioned Fernet key across replica and process
+restarts. Use
 the pinned library's `Fernet.generate_key()` during secret provisioning
 and write the result directly to a private secret store. Pass it only to
 the API through `MOLECULEFLOW_CURSOR_KEY`, alongside the existing API

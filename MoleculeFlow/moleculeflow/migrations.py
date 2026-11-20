@@ -18,7 +18,7 @@ SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
     (2, "ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3"),
-    (3, "7aff7e21a9d5a29964081fb07d673cf21a6b16990efe87299452d75f8ed3f0cb"),
+    (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -108,15 +108,32 @@ INPUT_UPLOADS_STRUCTURE = (
     "fc4e1ae381b84e14ec2298dd8255d2a34539b4b930a995dc68541a640d96ead0"
 )
 JOB_QUERIES_STRUCTURE = (
-    "7ba52488911e757bd54502085be10a0996b4753a0e41500cf9e9a5c253d8c03e"
+    "b7265db9062cd53c5406b71cd8d2242800dc8406f50bc40b90e33336a1a8b20d"
 )
 READ_JOB_QUERY_PRIVILEGES = """
     SELECT p.proowner = j.relowner AND p.proowner = e.relowner
         AND p.proowner = k.relowner
-        AND has_function_privilege('moleculeflow_submission', p.oid, 'EXECUTE')
+        AND p.proowner <> submission.oid
+        AND (
+            SELECT count(*) = 2
+                AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
+                AND count(*) FILTER (WHERE a.grantee = submission.oid) = 1
+                AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
+                             AND NOT a.is_grantable)
+            FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        )
         AND NOT has_function_privilege('moleculeflow_artifact', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('moleculeflow_reconciler', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('moleculeflow_readiness', p.oid, 'EXECUTE')
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_roles login
+            JOIN pg_roles target
+              ON target.oid = login.oid OR pg_has_role(login.oid, target.oid, 'SET')
+            WHERE login.rolcanlogin AND NOT login.rolsuper AND NOT target.rolsuper
+              AND login.oid NOT IN (p.proowner, submission.oid)
+              AND (pg_has_role(target.oid, submission.oid, 'USAGE')
+                   OR pg_has_role(target.oid, p.proowner, 'USAGE'))
+        )
         AND NOT EXISTS (
             SELECT 1 FROM pg_roles r
             WHERE r.rolname IN ('moleculeflow_submission', 'moleculeflow_artifact',
@@ -127,6 +144,9 @@ READ_JOB_QUERY_PRIVILEGES = """
         AND has_column_privilege('moleculeflow_submission', t.oid, 'active', 'SELECT')
     FROM pg_namespace n
     JOIN pg_proc p ON p.pronamespace = n.oid AND p.proname = 'cancel_queued_job'
+      AND p.prokind = 'f' AND p.pronargs = 2
+      AND p.proargtypes[0] = 'uuid'::regtype AND p.proargtypes[1] = 'uuid'::regtype
+    JOIN pg_roles submission ON submission.rolname = 'moleculeflow_submission'
     JOIN pg_class j ON j.relnamespace = n.oid AND j.relname = 'jobs'
     JOIN pg_class e ON e.relnamespace = n.oid AND e.relname = 'events'
     JOIN pg_class k ON k.relnamespace = n.oid AND k.relname = 'submission_keys'

@@ -27,8 +27,13 @@ server-side cursor records.
 
 ## Queued cancellation
 
-Lock the active tenant, take the existing global admission lock, then lock
-and recheck the tenant's job. Sample PostgreSQL wall time after locking.
+Take the shared migration transaction lock before locking the active tenant.
+The cancellation routine takes this lock itself so direct submission-role
+calls also respect migration coordination. If the exclusive migration lock
+is held, the routine fails immediately with SQLSTATE `55P03`. HTTP maps that
+failure to `503 STORAGE_UNAVAILABLE`. After the tenant row, take the global
+admission lock, then lock and recheck the job. Sample PostgreSQL wall time
+after locking.
 Synchronously commit the CANCELLED state, fence advance, terminal and
 updated timestamps, next `JOB_CANCELLED` event and key expiry together.
 Set expiry to the greater of its current value and terminal time plus
@@ -58,5 +63,13 @@ Disabling a model preserves exact submission replay.
 Migration 003 adds the filtered index, guarded routine and grants. The migrator validates
 the 002 prefix and checks the new catalog and privilege state inside the
 migration transaction. Migrations 000–002 retain their accepted checksums.
+The validator requires the exact owner-issued function ACL for the owner
+and submission role, with no grant option on submission. It checks login
+roles that can inherit execution authority or assume a role with that
+authority. The trusted function owner and PostgreSQL superusers retain
+their existing administrative authority. Readiness, runtime validation and
+migration reruns reject drift. The validator leaves operator-managed grants
+and memberships in place for explicit correction.
+
 To roll back a deployed build, stop traffic, restore a matching 002 database
 and artifact snapshot, then reconcile acknowledgments since the snapshot.

@@ -28,6 +28,7 @@ class Settings(BaseModel):
     artifact_timeout_seconds: int = Field(default=120, ge=1, le=300)
     artifact_cleanup_grace_seconds: int = Field(default=86400, ge=86400, le=2592000)
     tenant_tokens: SecretStr | None = None
+    cursor_key: SecretStr | None = None
 
     @classmethod
     def from_env(cls) -> Self:

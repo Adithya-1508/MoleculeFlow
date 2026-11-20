@@ -7,6 +7,10 @@ The multi-replica portion of D03 and D04–D09 remain proposed.
 The owner approved [ADR 0002](../adr/0002-submission-manifest.md) for T101 on
 2026-11-18. It defines the immutable submission manifest and its public digest.
 
+The owner approved [ADR 0004](../adr/0004-job-query-cancellation.md) for T103
+on 2026-11-20. It defines job cursors, queued cancellation audit and retention,
+and enabled model discovery.
+
 | ADR | Recommended decision | Alternatives and consequence | Evidence or revisit criterion |
 |---|---|---|---|
 | D01 | PostgreSQL queue with short pull transactions | Redis Streams adds independent state, pending-entry recovery and reconciliation. A split queue needs an outbox or equivalent durable transfer plus consumer dedupe. Temporal adds workflow orchestration capacity and operational scope. | Profile indexed claims under open-loop load before adding a queue. See [protocol](../reliability/protocol.md). |

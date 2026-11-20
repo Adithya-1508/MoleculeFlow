@@ -124,7 +124,8 @@ paths:
     get:
       operationId: listJobs
       summary: List tenant jobs ordered by created_at and job_id
-      description: List tenant jobs ordered by created_at and job_id
+      description: Descending keyset order by created_at and job_id. An opaque cursor binds the authenticated
+        tenant and exact state filter and expires after 24 hours. Invalid cursors return 400 INVALID_CURSOR.
       responses:
         '200':
           description: Success
@@ -156,6 +157,7 @@ paths:
           type: integer
           minimum: 1
           maximum: 200
+          default: 50
       - name: cursor
         in: query
         required: false
@@ -206,8 +208,9 @@ paths:
     post:
       operationId: cancelJob
       summary: Request immediate logical cancellation
-      description: Repeated cancellation returns 200; SUCCEEDED or FAILED returns 409. Physical cleanup
-        is asynchronous and visible as cleanup_pending. Never retry cancelled jobs.
+      description: M1 accepts queued cancellation. Repeated cancellation returns 200; other job states
+        return 409. Worker-managed cancellation is defined for a later milestone. Never retry cancelled jobs.
+        Body max 256 KiB.
       responses:
         '200':
           description: Success
@@ -225,6 +228,10 @@ paths:
           $ref: '#/components/responses/404'
         '409':
           $ref: '#/components/responses/409'
+        '413':
+          $ref: '#/components/responses/413'
+        '415':
+          $ref: '#/components/responses/415'
         '422':
           $ref: '#/components/responses/422'
         '429':

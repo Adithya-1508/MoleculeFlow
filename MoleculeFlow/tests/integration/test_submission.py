@@ -9,9 +9,11 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from queue import Queue
+from secrets import token_hex
 from tempfile import NamedTemporaryFile
 from threading import Barrier, Event
 from time import monotonic
@@ -24,6 +26,7 @@ import httpx
 import psycopg
 import pytest
 import uvicorn
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
@@ -36,7 +39,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from moleculeflow import migrations
 from moleculeflow.api import create_app, database_pool
 from moleculeflow.settings import Settings
-from src.moleculeflow.api import jobs
+from src.moleculeflow.api import jobs, lifecycle
 from src.moleculeflow.artifacts import local
 from src.moleculeflow.artifacts.reconcile import reconcile
 from src.moleculeflow.db import artifacts, submission
@@ -53,6 +56,13 @@ PAYLOAD = b"moleculeflow durable test bytes"
 RESOURCES = dict(
     cpu_millicores=1000, memory_bytes=268435456, gpu_count=0, gpu_memory_bytes=0
 )
+MODEL_METADATA = {
+    "name": "Deterministic mock",
+    "version": "1",
+    "license_id": "Apache-2.0",
+    "supports_batch": False,
+    "max_batch_size": 1,
+}
 SCHEMAS = json.loads(Path("contracts/schemas/schema-bundle.json").read_text())["$defs"]
 
 
@@ -182,8 +192,9 @@ def seeded(database: tuple[str, str], tmp_path: Path) -> Seeded:
         )
         conn.execute(
             "INSERT INTO moleculeflow.models (id, model_id, model_sha256, adapter_id, "
-            "adapter_sha256, config_schema_id, resources, max_runtime_seconds) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,60)",
+            "adapter_sha256, config_schema_id, resources, max_runtime_seconds, "
+            "manifest) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,60,%s)",
             (
                 MODEL,
                 "mock-sha256-v1",
@@ -192,6 +203,7 @@ def seeded(database: tuple[str, str], tmp_path: Path) -> Seeded:
                 "b" * 64,
                 "mock-config-v1",
                 Jsonb(RESOURCES),
+                Jsonb(MODEL_METADATA),
             ),
         )
     claims = {
@@ -210,6 +222,7 @@ def seeded(database: tuple[str, str], tmp_path: Path) -> Seeded:
         artifact_database_dsn=SecretStr(artifact_writer),
         artifact_root=tmp_path,
         tenant_tokens=SecretStr(json.dumps(claims)),
+        cursor_key=SecretStr(Fernet.generate_key().decode()),
     )
     reconciler = make_conninfo(
         os.environ["MOLECULEFLOW_TEST_RECONCILER_DSN"], dbname=name, port=compose_port()
@@ -238,6 +251,887 @@ def submit(
 def test_t101_route_requires_authentication() -> None:
     with TestClient(create_app(Settings())) as client:
         error(client.post("/v1/jobs", json={}), 401)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/v1/jobs"),
+        ("GET", f"/v1/jobs/{MODEL}"),
+        ("POST", f"/v1/jobs/{MODEL}/cancel"),
+        ("GET", "/v1/models"),
+    ],
+)
+def test_t103_routes_require_authentication(method: str, path: str) -> None:
+    with TestClient(create_app(Settings())) as client:
+        error(client.request(method, path), 401, "UNAUTHENTICATED")
+
+
+@pytest.mark.parametrize("key", [None, SecretStr("invalid")])
+def test_t103_cursor_configuration_fails_closed(
+    seeded: Seeded, key: SecretStr | None
+) -> None:
+    config = seeded.settings.model_copy(update={"cursor_key": key})
+    with TestClient(create_app(config)) as client:
+        error(client.get("/v1/jobs", headers=headers()), 503, "STORAGE_UNAVAILABLE")
+
+
+def test_t103_model_catalog(seeded: Seeded) -> None:
+    with (
+        TestClient(create_app(seeded.settings)) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        response = client.get("/v1/models", headers=headers())
+        assert response.status_code == 200
+        check_schema("ModelList", response.json())
+        assert response.json()["items"][0] == MODEL_METADATA | {
+            "model_version_id": str(MODEL),
+            "model_sha256": "a" * 64,
+            "adapter_sha256": "b" * 64,
+            "config_schema_id": "mock-config-v1",
+            "resources": RESOURCES,
+            "max_runtime_seconds": 60,
+            "status": "ENABLED",
+        }
+        error(client.get("/v1/models", headers=headers(token=OPERATOR)), 403)
+        db.execute(
+            "UPDATE moleculeflow.tenants SET active = false WHERE id = %s", (OTHER,)
+        )
+        error(client.get("/v1/models", headers=headers(token=OTHER_TOKEN)), 403)
+        db.execute("UPDATE moleculeflow.models SET manifest = '{}'")
+        error(client.get("/v1/models", headers=headers()), 503, "STORAGE_UNAVAILABLE")
+        db.execute("UPDATE moleculeflow.models SET enabled = false")
+        assert client.get("/v1/models", headers=headers()).json() == {"items": []}
+
+
+def test_t103_live_quickstart_cancel_and_restart(seeded: Seeded) -> None:
+    with api_process(seeded.settings) as client:
+        catalog = client.get("/v1/models", headers=headers())
+        assert catalog.status_code == 200
+        model = catalog.json()["items"][0]["model_version_id"]
+        upload = client.post(
+            "/v1/artifacts", headers=upload_headers(), content=b"t103 fixture"
+        )
+        assert upload.status_code == 201
+        ref = {key: upload.json()[key] for key in ("artifact_id", "sha256")}
+        request = {
+            "model_version_id": model,
+            "inputs": [ref],
+            "deadline_at": "2026-12-01T12:00:00.123456789Z",
+        }
+        created = submit(client, seeded, **request)
+        assert created.status_code == 201
+        path = created.headers["Location"]
+        initial = client.get(path, headers=headers()).json()
+        check_schema("Job", initial)
+        assert initial == created.json()
+        assert submit(client, seeded, **request).json() == initial
+        error(submit(client, seeded, **request, priority=3), 409)
+        error(client.get(path, headers=headers(token=OTHER_TOKEN)), 404, "NOT_FOUND")
+        error(client.get(f"/v1/jobs/{uuid4()}", headers=headers()), 404, "NOT_FOUND")
+        error(client.get("/v1/jobs/invalid", headers=headers()), 404, "NOT_FOUND")
+        error(
+            client.post(
+                path + "/cancel",
+                headers=headers(token=OTHER_TOKEN),
+                json={"reason": "fixture"},
+            ),
+            404,
+            "NOT_FOUND",
+        )
+        for invalid in (
+            {},
+            {"reason": ""},
+            {"reason": 1},
+            {"reason": "x" * 513},
+            {"reason": "fixture", "extra": True},
+        ):
+            error(client.post(path + "/cancel", headers=headers(), json=invalid), 422)
+        assert submit(client, seeded, "second", **request).status_code == 201
+        page = client.get("/v1/jobs", headers=headers(), params={"limit": 1}).json()
+        cursor = page["next_cursor"]
+
+        cancelled = client.post(
+            path + "/cancel", headers=headers(), json={"reason": "fixture"}
+        )
+        assert cancelled.status_code == 200
+        final = cancelled.json()
+        assert final == initial | {
+            "state": "CANCELLED",
+            "updated_at": final["updated_at"],
+        }
+        assert (
+            client.post(
+                path + "/cancel",
+                headers=headers(),
+                json={"reason": "different fixture"},
+            ).json()
+            == final
+        )
+        assert submit(client, seeded, **request).json() == final
+
+    compose = compose_command()
+    subprocess.run([*compose, "restart", "postgres"], check=True, timeout=40)
+    subprocess.run(
+        [*compose, "up", "-d", "--wait", "--wait-timeout", "45", "postgres"],
+        check=True,
+        timeout=55,
+    )
+    assert seeded.settings.database_dsn and seeded.settings.artifact_database_dsn
+    port = compose_port()
+    renewed = seeded.settings.model_copy(
+        update={
+            key: SecretStr(make_conninfo(secret.get_secret_value(), port=port))
+            for key, secret in (
+                ("database_dsn", seeded.settings.database_dsn),
+                ("artifact_database_dsn", seeded.settings.artifact_database_dsn),
+            )
+        }
+    )
+    with api_process(renewed) as client:
+        assert client.get(path, headers=headers()).json() == final
+        continuation = client.get(
+            "/v1/jobs", headers=headers(), params={"cursor": cursor}
+        )
+        assert continuation.json() == {"items": [final]}
+        assert (
+            client.get(
+                f"/v1/artifacts/{ref['artifact_id']}/content", headers=headers()
+            ).content
+            == b"t103 fixture"
+        )
+    with psycopg.connect(make_conninfo(seeded.admin, port=port)) as db:
+        job = final["job_id"]
+        persisted = db.execute(
+            """
+            SELECT j.manifest_bytes, j.terminal_at, k.expires_at, i.artifact_id
+            FROM moleculeflow.jobs j
+            JOIN moleculeflow.submission_keys k ON k.job_id = j.id
+            JOIN moleculeflow.job_inputs i ON i.job_id = j.id WHERE j.id = %s
+        """,
+            (job,),
+        ).fetchone()
+        assert persisted is not None
+        manifest, terminal, expiry, artifact = persisted
+        assert sha256(manifest).hexdigest() == final["manifest_sha256"]
+        assert str(artifact) == ref["artifact_id"]
+        assert expiry == terminal + timedelta(hours=24)
+        events = db.execute(
+            """
+            SELECT event_seq, type, reason, metadata, occurred_at
+            FROM moleculeflow.events WHERE job_id = %s ORDER BY event_seq
+        """,
+            (job,),
+        ).fetchall()
+        assert [row[:2] for row in events] == [
+            (1, "JOB_ACCEPTED"),
+            (2, "JOB_CANCELLED"),
+        ]
+        assert events[-1][2:] == (
+            "TENANT_CANCELLED",
+            {"actor_tenant_id": str(TENANT)},
+            terminal,
+        )
+        print(
+            "Live T103 restart preserved two events and a 24h retention extension "
+            f"for {job}"
+        )
+
+
+def test_t103_keyset_and_cursor_binding(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (
+        TestClient(create_app(seeded.settings)) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        created = submit(client, seeded).json()
+        db.execute(
+            """
+            INSERT INTO moleculeflow.jobs (
+                id, tenant_id, model_version_id, model_sha256, manifest_version,
+                manifest_bytes, manifest_sha256, max_runtime_seconds, priority,
+                created_at
+            )
+            SELECT gen_random_uuid(), tenant_id, model_version_id, model_sha256,
+                manifest_version, manifest_bytes, manifest_sha256, max_runtime_seconds,
+                priority,
+                '2000-01-01T12:00:00.123456Z'::timestamptz
+                    + mod(i, 2) * interval '1 microsecond'
+            FROM moleculeflow.jobs CROSS JOIN generate_series(1, 201) AS g(i)
+            WHERE id = %s
+        """,
+            (created["job_id"],),
+        )
+        expected = [
+            str(row[0])
+            for row in db.execute(
+                "SELECT id FROM moleculeflow.jobs ORDER BY created_at DESC, id DESC"
+            ).fetchall()
+        ]
+        path = "/v1/jobs"
+        assert len(client.get(path, headers=headers()).json()["items"]) == 50
+        assert (
+            len(
+                client.get(path, headers=headers(), params={"limit": 200}).json()[
+                    "items"
+                ]
+            )
+            == 200
+        )
+        for params in (
+            {"limit": 0},
+            {"limit": 201},
+            {"limit": "x"},
+            {"state": "queued"},
+        ):
+            error(
+                client.get(path, headers=headers(), params=params),
+                400,
+                "INVALID_REQUEST",
+            )
+
+        monkeypatch.setattr(lifecycle, "time", lambda: 1000)
+        filter_ = {"state": "QUEUED"}
+        first = client.get(
+            path, headers=headers(), params=filter_ | {"limit": "2"}
+        ).json()
+        check_schema("JobList", first)
+        assert [j["job_id"] for j in first["items"]] == expected[:2]
+        cursor = first["next_cursor"]
+        assert seeded.settings.cursor_key is not None
+        cipher = Fernet(seeded.settings.cursor_key.get_secret_value().encode())
+        payload = json.loads(cipher.decrypt(cursor))
+        assert payload[4] == "2000-01-01T12:00:00.123457Z"
+        assert payload[6] == 87400
+        wrong_endpoint = cipher.encrypt(
+            json.dumps([1, "/v1/models", *payload[2:]]).encode()
+        ).decode()
+        for token in (
+            "X" + cursor[1:],
+            cursor + "!",
+            "a" * 2049,
+            "",
+            "garbled",
+            wrong_endpoint,
+        ):
+            error(
+                client.get(path, headers=headers(), params=filter_ | {"cursor": token}),
+                400,
+                "INVALID_CURSOR",
+            )
+        error(
+            client.get(path, headers=headers(), params={"cursor": cursor}),
+            400,
+            "INVALID_CURSOR",
+        )
+        error(
+            client.get(
+                path,
+                headers=headers(token=OTHER_TOKEN),
+                params=filter_ | {"cursor": cursor},
+            ),
+            400,
+            "INVALID_CURSOR",
+        )
+
+        # A committed submission ahead of the anchor appears on a new first page.
+        db.execute("UPDATE moleculeflow.tenants SET max_outstanding_jobs = 500")
+        arrival = submit(client, seeded, "arrival").json()["job_id"]
+        seen = [item["job_id"] for item in first["items"]]
+        monkeypatch.setattr(lifecycle, "time", lambda: 2000)
+        while cursor:
+            page = client.get(
+                path,
+                headers=headers(),
+                params=filter_ | {"limit": "29", "cursor": cursor},
+            ).json()
+            seen.extend(item["job_id"] for item in page["items"])
+            cursor = page.get("next_cursor")
+            if cursor:
+                assert json.loads(cipher.decrypt(cursor))[6] == 87400
+        assert seen == expected
+        assert (
+            client.get(path, headers=headers(), params={"limit": 1}).json()["items"][0][
+                "job_id"
+            ]
+            == arrival
+        )
+        monkeypatch.setattr(lifecycle, "time", lambda: 87400)
+        error(
+            client.get(
+                path,
+                headers=headers(),
+                params=filter_ | {"cursor": first["next_cursor"]},
+            ),
+            400,
+            "INVALID_CURSOR",
+        )
+        plan = db.execute(
+            """
+            EXPLAIN (COSTS OFF) SELECT id FROM moleculeflow.jobs WHERE tenant_id = %s
+            AND (created_at,id) < (%s,%s) ORDER BY created_at DESC, id DESC LIMIT 2
+        """,
+            (TENANT, payload[4], payload[5]),
+        ).fetchall()
+        assert "jobs_tenant_listing" in str(plan)
+        print(f"Keyset plan: {plan}; traversed {len(seen)} distinct jobs")
+
+
+def test_t103_unavailable_database_uses_bounded_dependency_error(
+    seeded: Seeded,
+) -> None:
+    config = seeded.settings.model_copy(
+        update={
+            "database_dsn": SecretStr(make_conninfo(host="127.0.0.1", port=1)),
+            "operation_timeout_seconds": 1,
+        }
+    )
+    with TestClient(create_app(config)) as client:
+        started = monotonic()
+        error(
+            client.post(
+                f"/v1/jobs/{MODEL}/cancel",
+                headers=headers(),
+                json={"reason": "fixture"},
+            ),
+            503,
+            "STORAGE_UNAVAILABLE",
+        )
+        elapsed = monotonic() - started
+        assert elapsed < 3
+        print(f"T103 unavailable database returned 503 after {elapsed:.3f}s")
+
+
+@pytest.mark.parametrize("contender", ["cancel", "submit"])
+def test_t103_cancellation_race(seeded: Seeded, contender: str) -> None:
+    assert seeded.settings.database_dsn
+    name = f"t103-{uuid4().hex}"
+    config = seeded.settings.model_copy(
+        update={
+            "database_dsn": SecretStr(
+                make_conninfo(
+                    seeded.settings.database_dsn.get_secret_value(),
+                    application_name=name,
+                )
+            )
+        }
+    )
+    with (
+        TestClient(create_app(config)) as writer,
+        TestClient(create_app(seeded.settings)) as reader,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+        ThreadPoolExecutor(max_workers=2) as threads,
+    ):
+        db.execute("UPDATE moleculeflow.tenants SET max_outstanding_jobs = 1")
+        created = submit(writer, seeded)
+        assert created.status_code == 201
+        old = created.json()
+        path = created.headers["Location"]
+
+        def cancel() -> httpx.Response:
+            response: httpx.Response = writer.post(
+                path + "/cancel", headers=headers(), json={"reason": "fixture"}
+            )
+            return response
+
+        def wait_for_blocked(count: int) -> None:
+            deadline = monotonic() + 3
+            while monotonic() < deadline:
+                db.execute("SELECT pg_stat_clear_snapshot()")
+                waiting = db.execute(
+                    """
+                    SELECT count(*) FROM pg_stat_activity
+                    WHERE application_name = %s
+                      AND cardinality(pg_blocking_pids(pid)) > 0
+                """,
+                    (name,),
+                ).fetchone()
+                if waiting == (count,):
+                    return
+            pytest.fail(f"Expected {count} blocked database sessions")
+
+        with db.transaction():
+            db.execute(
+                "SELECT id FROM moleculeflow.jobs WHERE id = %s FOR UPDATE",
+                (old["job_id"],),
+            )
+            first = threads.submit(cancel)
+            wait_for_blocked(1)
+            second = (
+                threads.submit(cancel)
+                if contender == "cancel"
+                else threads.submit(submit, writer, seeded, "replacement")
+            )
+            wait_for_blocked(2)
+            assert reader.get(path, headers=headers()).json() == old
+        cancelled = first.result(timeout=6)
+        assert cancelled.status_code == 200
+        result = second.result(timeout=6)
+        if contender == "cancel":
+            assert result.status_code == 200 and result.json() == cancelled.json()
+        else:
+            assert result.status_code == 201
+        assert reader.get(path, headers=headers()).json() == cancelled.json()
+        assert db.execute("""
+            SELECT
+                (SELECT count(*) FROM moleculeflow.jobs WHERE terminal_at IS NULL),
+                (SELECT count(*) FROM moleculeflow.events WHERE type = 'JOB_CANCELLED')
+        """).fetchone() == (int(contender == "submit"), 1)
+        print(f"Two blocked PostgreSQL sessions for cancel vs {contender}; one event")
+
+
+@pytest.mark.parametrize("state", ["SUCCEEDED", "FAILED", "RUNNING", "RETRY_WAIT"])
+def test_t103_cancellation_rejects_nonqueued(seeded: Seeded, state: str) -> None:
+    with (
+        TestClient(create_app(seeded.settings)) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        created = submit(client, seeded)
+        path = created.headers["Location"]
+        db.execute(
+            """
+            UPDATE moleculeflow.jobs SET state = %s,
+            terminal_at = CASE WHEN %s IN ('SUCCEEDED', 'FAILED')
+                            THEN clock_timestamp() END
+        """,
+            (state, state),
+        )
+        error(
+            client.post(
+                path + "/cancel", headers=headers(), json={"reason": "fixture"}
+            ),
+            409,
+            "JOB_STATE_CONFLICT",
+        )
+        assert db.execute("SELECT count(*) FROM moleculeflow.events").fetchone() == (1,)
+
+
+def test_t103_rollback_response_loss_and_privileges(seeded: Seeded) -> None:
+    assert seeded.settings.database_dsn and seeded.settings.artifact_database_dsn
+    with (
+        TestClient(create_app(seeded.settings)) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        created = submit(client, seeded)
+        path = created.headers["Location"]
+        job = created.json()["job_id"]
+        payload = {"reason": "fixture"}
+        old_expiry = db.execute(
+            "SELECT expires_at FROM moleculeflow.submission_keys"
+        ).fetchone()
+        db.execute(
+            """
+            INSERT INTO moleculeflow.events (id, job_id, event_seq, type)
+            VALUES (gen_random_uuid(), %s, 9223372036854775807, 'JOB_ACCEPTED')
+        """,
+            (job,),
+        )
+        error(client.post(path + "/cancel", headers=headers(), json=payload), 503)
+        assert client.get(path, headers=headers()).json() == created.json()
+        assert (
+            db.execute("SELECT expires_at FROM moleculeflow.submission_keys").fetchone()
+            == old_expiry
+        )
+        db.execute("DELETE FROM moleculeflow.events WHERE event_seq > 1")
+        for secret in (seeded.settings.artifact_database_dsn, seeded.reconciler_dsn):
+            with psycopg.connect(secret.get_secret_value(), autocommit=True) as role:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    role.execute(
+                        "SELECT moleculeflow.cancel_queued_job(%s, %s)", (TENANT, job)
+                    )
+        with psycopg.connect(
+            seeded.settings.database_dsn.get_secret_value(), autocommit=True
+        ) as role:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                role.execute("UPDATE moleculeflow.jobs SET state = 'CANCELLED'")
+
+        # Privilege drift must fence an already-running API.
+        db.execute(
+            "GRANT EXECUTE ON FUNCTION moleculeflow.cancel_queued_job(uuid,uuid)"
+            " TO PUBLIC"
+        )
+        error(client.get("/readyz"), 503)
+        error(client.get(path, headers=headers()), 503)
+        error(client.get("/v1/jobs", headers=headers()), 503)
+        error(client.post(path + "/cancel", headers=headers(), json=payload), 503)
+        db.execute(
+            "REVOKE EXECUTE ON FUNCTION moleculeflow.cancel_queued_job(uuid,uuid)"
+            " FROM PUBLIC"
+        )
+        assert client.get("/readyz").status_code == 200
+
+        index = db.execute("""
+            SELECT pg_get_indexdef(indexrelid) FROM pg_index
+            WHERE indexrelid = 'moleculeflow.jobs_tenant_listing'::regclass
+        """).fetchone()
+        assert index is not None
+        db.execute("DROP INDEX moleculeflow.jobs_tenant_listing")
+        error(client.get("/readyz"), 503)
+        error(client.get(path, headers=headers()), 503)
+        error(client.get("/v1/jobs", headers=headers()), 503)
+        error(client.post(path + "/cancel", headers=headers(), json=payload), 503)
+        db.execute(index[0])
+
+        app = create_app(seeded.settings)
+
+        async def drop_response(scope: Scope, receive: Receive, send: Send) -> None:
+            async def drop(message: Message) -> None:
+                if message["type"] == "http.response.start":
+                    assert message["status"] == 200
+                    raise ConnectionResetError(
+                        "fixture discards committed cancellation"
+                    )
+                await send(message)
+
+            await app(scope, receive, drop)
+
+        with TestClient(drop_response) as dropping, pytest.raises(ConnectionResetError):
+            dropping.post(path + "/cancel", headers=headers(), json=payload)
+        cancelled = client.post(path + "/cancel", headers=headers(), json=payload)
+        assert cancelled.status_code == 200 and cancelled.json()["state"] == "CANCELLED"
+        assert db.execute("""
+            SELECT count(*) FROM moleculeflow.events WHERE type = 'JOB_CANCELLED'
+        """).fetchone() == (1,)
+
+
+def test_t103_migration_rollback_and_rerun(
+    database: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin, _ = database
+    apply = migrations._execute_job_queries
+
+    def fail_after_ddl(
+        conn: psycopg.Connection[tuple[object, ...]], script: str
+    ) -> None:
+        apply(conn, script)
+        conn.execute("SELECT 1/0")
+
+    with psycopg.connect(admin, autocommit=True) as db:
+        with monkeypatch.context() as patch:
+            patch.setattr(migrations, "_execute_job_queries", fail_after_ddl)
+            with pytest.raises(psycopg.errors.DivisionByZero):
+                migrations.migrate(db)
+        assert db.execute(migrations.READ_LEDGER).fetchall() == migrations.SUPPORTED[:3]
+        assert db.execute(
+            "SELECT to_regprocedure('moleculeflow.cancel_queued_job(uuid,uuid)')"
+        ).fetchone() == (None,)
+        assert migrations.migrate(db)
+        assert not migrations.migrate(db)
+        assert db.execute(migrations.READ_LEDGER).fetchall() == migrations.SUPPORTED
+
+
+CANCEL_ROUTINE = "moleculeflow.cancel_queued_job(uuid,uuid)"
+REVIEWED_003 = "7aff7e21a9d5a29964081fb07d673cf21a6b16990efe87299452d75f8ed3f0cb"
+
+
+def cancellation_snapshot(
+    db: psycopg.Connection[tuple[Any, ...]], job: str
+) -> tuple[Any, ...]:
+    row = db.execute(
+        """
+        SELECT j.state, j.fence, j.terminal_at, k.expires_at,
+               count(e.id), count(e.id) FILTER (WHERE e.type = 'JOB_CANCELLED')
+        FROM moleculeflow.jobs AS j
+        JOIN moleculeflow.submission_keys AS k ON k.job_id = j.id
+        LEFT JOIN moleculeflow.events AS e ON e.job_id = j.id
+        WHERE j.id = %s GROUP BY j.id, k.expires_at
+    """,
+        (job,),
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def test_t103_review_direct_cancellation_coordinates_migration(seeded: Seeded) -> None:
+    assert seeded.settings.database_dsn is not None
+    with (
+        live_artifact_api(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as owner,
+        psycopg.connect(
+            seeded.settings.database_dsn.get_secret_value(), autocommit=True
+        ) as submission_login,
+    ):
+        response = submit(client, seeded)
+        assert response.status_code == 201
+        job = response.json()["job_id"]
+        path = response.headers["Location"] + "/cancel"
+        payload = {"reason": "fixture"}
+        initial = cancellation_snapshot(owner, job)
+        assert submission_login.execute("SELECT session_user").fetchone() == (
+            "moleculeflow_submission",
+        )
+        submission_login.execute("SET statement_timeout = '2s'")
+        with owner.transaction():
+            owner.execute(
+                "SELECT pg_advisory_xact_lock(%s)", (migrations.MIGRATION_LOCK,)
+            )
+            error(
+                client.post(path, headers=headers(), json=payload),
+                503,
+                "STORAGE_UNAVAILABLE",
+            )
+            direct_result = None
+            try:
+                direct_result = submission_login.execute(
+                    "SELECT moleculeflow.cancel_queued_job(%s, %s)", (TENANT, job)
+                ).fetchone()
+            except psycopg.errors.LockNotAvailable:
+                pass
+            unchanged = cancellation_snapshot(owner, job) == initial
+            print(
+                f"Direct cancellation during migration: {direct_result!r}, "
+                f"lifecycle unchanged={unchanged}"
+            )
+            assert direct_result is None and unchanged
+        final = client.post(path, headers=headers(), json=payload)
+        assert final.status_code == 200 and final.json()["state"] == "CANCELLED"
+        after = cancellation_snapshot(owner, job)
+        assert after[:2] == ("CANCELLED", initial[1] + 1)
+        assert after[3] == after[2] + timedelta(hours=24)
+        assert after[4:] == (2, 1)
+        assert client.post(path, headers=headers(), json=payload).json() == final.json()
+        assert cancellation_snapshot(owner, job) == after
+
+
+@contextmanager
+def cancellation_test_roles(
+    db: psycopg.Connection[tuple[Any, ...]], admin: str
+) -> Iterator[tuple[sql.Identifier, sql.Identifier, str]]:
+    suffix = uuid4().hex
+    login_name = f"t103_login_{suffix}"
+    login = sql.Identifier(login_name)
+    bridge = sql.Identifier(f"t103_bridge_{suffix}")
+    password = token_hex(24)
+    db.execute(
+        sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(login, sql.Literal(password))
+    )
+    try:
+        db.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(bridge))
+        yield login, bridge, make_conninfo(admin, user=login_name, password=password)
+    finally:
+        db.execute(sql.SQL("DROP OWNED BY {}").format(login))
+        db.execute(sql.SQL("DROP ROLE {}, {}").format(login, bridge))
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        "execute",
+        "grant-option",
+        "submission-grant-option",
+        "public",
+        "inherit-only",
+        "set-only",
+        "indirect-set",
+        "set-to-inheriting-role",
+    ],
+)
+def test_t103_review_cancellation_acl_drift(seeded: Seeded, drift: str) -> None:
+    with (
+        live_artifact_api(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        assert client.get("/readyz").status_code == 200
+        response = submit(client, seeded)
+        assert response.status_code == 201
+        job = response.json()["job_id"]
+        path = response.headers["Location"]
+        payload = {"reason": "fixture"}
+        initial = cancellation_snapshot(db, job)
+        with cancellation_test_roles(db, seeded.admin) as (login, bridge, login_dsn):
+            submission_role = sql.Identifier("moleculeflow_submission")
+            routine = sql.SQL(CANCEL_ROUTINE)
+            grantee: sql.Composable = login
+            set_target = None
+            if drift in {
+                "execute",
+                "grant-option",
+                "submission-grant-option",
+                "public",
+            }:
+                if drift == "public":
+                    grantee = sql.SQL("PUBLIC")
+                elif drift == "submission-grant-option":
+                    grantee = submission_role
+                grant_option = (
+                    sql.SQL(" WITH GRANT OPTION")
+                    if drift in {"grant-option", "submission-grant-option"}
+                    else sql.SQL("")
+                )
+                db.execute(
+                    sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}{}").format(
+                        routine, grantee, grant_option
+                    )
+                )
+                db.execute(
+                    sql.SQL("GRANT USAGE ON SCHEMA moleculeflow TO {}").format(login)
+                )
+            elif drift == "inherit-only":
+                db.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+                        submission_role, login
+                    )
+                )
+            elif drift == "set-only":
+                db.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                        submission_role, login
+                    )
+                )
+                set_target = submission_role
+            else:
+                db.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                        bridge, login
+                    )
+                )
+                if drift == "indirect-set":
+                    db.execute(
+                        sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                            submission_role, bridge
+                        )
+                    )
+                    set_target = submission_role
+                else:
+                    db.execute(
+                        sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+                            submission_role, bridge
+                        )
+                    )
+                    set_target = bridge
+            try:
+                privilege = (
+                    "SELECT has_function_privilege(current_user, p.oid, %s)"
+                    " FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+                    " WHERE n.nspname = 'moleculeflow'"
+                    " AND p.proname = 'cancel_queued_job'"
+                )
+                if drift == "submission-grant-option":
+                    assert seeded.settings.database_dsn is not None
+                    login_dsn = seeded.settings.database_dsn.get_secret_value()
+                with psycopg.connect(login_dsn) as principal:
+                    if set_target is not None:
+                        assert principal.execute(
+                            privilege, ("EXECUTE",)
+                        ).fetchone() == (False,)
+                        principal.execute(sql.SQL("SET ROLE {}").format(set_target))
+                    permission = (
+                        "EXECUTE WITH GRANT OPTION"
+                        if drift in {"grant-option", "submission-grant-option"}
+                        else "EXECUTE"
+                    )
+                    assert principal.execute(privilege, (permission,)).fetchone() == (
+                        True,
+                    )
+                readiness = client.get("/readyz")
+                print(
+                    f"ACL fixture {drift}: login authority confirmed, "
+                    f"readiness={readiness.status_code}"
+                )
+                error(readiness, 503, "STORAGE_UNAVAILABLE")
+                error(client.get(path, headers=headers()), 503, "STORAGE_UNAVAILABLE")
+                error(
+                    client.get("/v1/jobs", headers=headers()),
+                    503,
+                    "STORAGE_UNAVAILABLE",
+                )
+                error(
+                    client.post(path + "/cancel", headers=headers(), json=payload),
+                    503,
+                    "STORAGE_UNAVAILABLE",
+                )
+                assert cancellation_snapshot(db, job) == initial
+                with pytest.raises(migrations.MigrationError, match="privileges"):
+                    migrations.migrate(db)
+            finally:
+                if drift == "public":
+                    db.execute(
+                        sql.SQL("REVOKE EXECUTE ON FUNCTION {} FROM PUBLIC").format(
+                            routine
+                        )
+                    )
+                if drift == "submission-grant-option":
+                    db.execute(
+                        sql.SQL(
+                            "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION {} FROM {}"
+                        ).format(routine, submission_role)
+                    )
+        assert not migrations.migrate(db)
+        assert client.get("/readyz").status_code == 200
+        assert (
+            client.post(path + "/cancel", headers=headers(), json=payload).status_code
+            == 200
+        )
+        assert cancellation_snapshot(db, job)[4:] == (2, 1)
+
+
+def test_t103_review_default_acl_blocks_migration(database: tuple[str, str]) -> None:
+    admin, name = database
+    reader = make_conninfo(
+        os.environ["MOLECULEFLOW_TEST_READER_DSN"], dbname=name, port=compose_port()
+    )
+    with psycopg.connect(admin, autocommit=True) as db:
+        with db.transaction():
+            db.execute("SET LOCAL search_path = pg_catalog")
+            for path, (version, digest) in zip(
+                (
+                    migrations.BOOTSTRAP_PATH,
+                    migrations.LIFECYCLE_PATH,
+                    migrations.INPUT_UPLOADS_PATH,
+                ),
+                migrations.SUPPORTED[:3],
+                strict=True,
+            ):
+                db.execute(path.read_text())
+                db.execute(
+                    "INSERT INTO moleculeflow_meta.schema_migrations"
+                    " (version, checksum_sha256) VALUES (%s,%s)",
+                    (version, digest),
+                )
+        with cancellation_test_roles(db, admin) as (login, _, _):
+            default_grant = sql.SQL(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA moleculeflow"
+                " GRANT EXECUTE ON FUNCTIONS TO {}"
+            ).format(login)
+            db.execute(default_grant)
+            rejected = False
+            try:
+                migrations.migrate(db)
+            except migrations.MigrationError as failure:
+                assert "privileges" in str(failure)
+                rejected = True
+            print(f"Default EXECUTE fixture: migration rejected={rejected}")
+            assert rejected
+            assert (
+                db.execute(migrations.READ_LEDGER).fetchall()
+                == migrations.SUPPORTED[:3]
+            )
+            assert db.execute(
+                "SELECT to_regprocedure(%s), to_regclass(%s)",
+                (CANCEL_ROUTINE, "moleculeflow.jobs_tenant_state_listing"),
+            ).fetchone() == (None, None)
+            assert db.execute("SELECT count(*) FROM pg_default_acl").fetchone() == (1,)
+        with live_artifact_api(Settings(database_dsn=SecretStr(reader))) as client:
+            error(client.get("/readyz"), 503, "STORAGE_UNAVAILABLE")
+            assert migrations.migrate(db)
+            assert not migrations.migrate(db)
+            assert client.get("/readyz").status_code == 200
+
+
+def test_t103_review_rejects_obsolete_003(seeded: Seeded) -> None:
+    with (
+        live_artifact_api(seeded.settings) as client,
+        psycopg.connect(seeded.admin, autocommit=True) as db,
+    ):
+        db.execute(
+            "UPDATE moleculeflow_meta.schema_migrations"
+            " SET checksum_sha256 = %s WHERE version = 3",
+            (REVIEWED_003,),
+        )
+        with pytest.raises(migrations.MigrationError, match="checksum mismatch"):
+            migrations.migrate(db)
+        error(client.get("/readyz"), 503, "STORAGE_UNAVAILABLE")
 
 
 def upload_headers(
@@ -1866,6 +2760,8 @@ def api_process(
         environment["MOLECULEFLOW_ARTIFACT_DATABASE_DSN"] = (
             settings.artifact_database_dsn.get_secret_value()
         )
+    if settings.cursor_key is not None:
+        environment["MOLECULEFLOW_CURSOR_KEY"] = settings.cursor_key.get_secret_value()
     for field in (
         "max_input_bytes",
         "tenant_artifact_bytes",

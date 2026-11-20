@@ -3,7 +3,9 @@ name = "moleculeflow"
 version = "0.1.0"
 requires-python = "==3.12.13"
 dependencies = [
+    "cryptography==50.0.2",
     "fastapi>=0.163.1",
+    "jsonschema==4.26.0",
     "psycopg[binary,pool]==3.3.9",
     "pydantic==2.14.3",
     "rfc8785==0.1.4",
@@ -13,7 +15,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
-    "jsonschema==4.26.0",
     "jsonschema-path>=0.5.0",
     "markdown-it-py>=4.3.0",
     "mypy==2.0.0",

@@ -17,6 +17,7 @@ from moleculeflow import migrations
 from moleculeflow.settings import Settings
 from src.moleculeflow.api.artifacts import artifact_router
 from src.moleculeflow.api.jobs import job_router
+from src.moleculeflow.api.lifecycle import lifecycle_router
 from src.moleculeflow.artifacts import local
 from src.moleculeflow.db import artifacts
 from src.moleculeflow.db.submission import Pool
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
     app.include_router(job_router(config, pool))
+    app.include_router(lifecycle_router(config, pool))
     app.include_router(artifact_router(config, artifact_pool, workers))
 
     @app.get("/healthz", operation_id="health")

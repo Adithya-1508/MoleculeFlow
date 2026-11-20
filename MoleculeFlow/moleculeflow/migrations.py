@@ -13,10 +13,12 @@ MIGRATION_LOCK = 0x4D6F6C6563756C65
 BOOTSTRAP_PATH = Path(__file__).resolve().parents[1] / "migrations/000_bootstrap.sql"
 LIFECYCLE_PATH = BOOTSTRAP_PATH.with_name("001_lifecycle.sql")
 INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
+JOB_QUERIES_PATH = BOOTSTRAP_PATH.with_name("003_job_queries.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
     (2, "ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3"),
+    (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -54,7 +56,7 @@ HAS_UNTRACKED_OBJECTS = sql.SQL("""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
-    ORDER BY version LIMIT 4
+    ORDER BY version LIMIT 5
 """
 HAS_LIFECYCLE = "SELECT to_regnamespace('moleculeflow') IS NOT NULL"
 READ_LIFECYCLE = """
@@ -105,6 +107,52 @@ LIFECYCLE_STRUCTURE = "448607eced57f60ca4fbfc8f36f265679b31f40aa4d834b6dce37bdc3
 INPUT_UPLOADS_STRUCTURE = (
     "fc4e1ae381b84e14ec2298dd8255d2a34539b4b930a995dc68541a640d96ead0"
 )
+JOB_QUERIES_STRUCTURE = (
+    "b7265db9062cd53c5406b71cd8d2242800dc8406f50bc40b90e33336a1a8b20d"
+)
+READ_JOB_QUERY_PRIVILEGES = """
+    SELECT p.proowner = j.relowner AND p.proowner = e.relowner
+        AND p.proowner = k.relowner
+        AND p.proowner <> submission.oid
+        AND (
+            SELECT count(*) = 2
+                AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
+                AND count(*) FILTER (WHERE a.grantee = submission.oid) = 1
+                AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
+                             AND NOT a.is_grantable)
+            FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        )
+        AND NOT has_function_privilege('moleculeflow_artifact', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('moleculeflow_reconciler', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('moleculeflow_readiness', p.oid, 'EXECUTE')
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_roles login
+            JOIN pg_roles target
+              ON target.oid = login.oid OR pg_has_role(login.oid, target.oid, 'SET')
+            WHERE login.rolcanlogin AND NOT login.rolsuper AND NOT target.rolsuper
+              AND login.oid NOT IN (p.proowner, submission.oid)
+              AND (pg_has_role(target.oid, submission.oid, 'USAGE')
+                   OR pg_has_role(target.oid, p.proowner, 'USAGE'))
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_roles r
+            WHERE r.rolname IN ('moleculeflow_submission', 'moleculeflow_artifact',
+                               'moleculeflow_reconciler', 'moleculeflow_readiness')
+              AND has_any_column_privilege(r.oid, j.oid, 'UPDATE')
+        )
+        AND has_column_privilege('moleculeflow_submission', t.oid, 'id', 'SELECT')
+        AND has_column_privilege('moleculeflow_submission', t.oid, 'active', 'SELECT')
+    FROM pg_namespace n
+    JOIN pg_proc p ON p.pronamespace = n.oid AND p.proname = 'cancel_queued_job'
+      AND p.prokind = 'f' AND p.pronargs = 2
+      AND p.proargtypes[0] = 'uuid'::regtype AND p.proargtypes[1] = 'uuid'::regtype
+    JOIN pg_roles submission ON submission.rolname = 'moleculeflow_submission'
+    JOIN pg_class j ON j.relnamespace = n.oid AND j.relname = 'jobs'
+    JOIN pg_class e ON e.relnamespace = n.oid AND e.relname = 'events'
+    JOIN pg_class k ON k.relnamespace = n.oid AND k.relname = 'submission_keys'
+    JOIN pg_class t ON t.relnamespace = n.oid AND t.relname = 'tenants'
+    WHERE n.nspname = 'moleculeflow'
+"""
 READ_STRUCTURE = """
     SELECT c.relkind, c.relpersistence,
       c.relrowsecurity OR c.relforcerowsecurity
@@ -175,6 +223,12 @@ def _execute_input_uploads(
     connection.execute(script)
 
 
+def _execute_job_queries(
+    connection: psycopg.Connection[tuple[object, ...]], script: str
+) -> None:
+    connection.execute(script)
+
+
 def validate_structure(structure: tuple[object, ...] | None) -> None:
     if structure != EXPECTED_STRUCTURE:
         raise MigrationError("migration ledger missing or schema mismatch")
@@ -192,10 +246,17 @@ def validate_history(
         raise MigrationError("migration checksum mismatch")
 
 
-def validate_lifecycle(structure: tuple[object, ...] | None, version: int = 2) -> None:
-    expected = LIFECYCLE_STRUCTURE if version == 1 else INPUT_UPLOADS_STRUCTURE
+def validate_lifecycle(structure: tuple[object, ...] | None, version: int) -> None:
+    expected = (LIFECYCLE_STRUCTURE, INPUT_UPLOADS_STRUCTURE, JOB_QUERIES_STRUCTURE)[
+        version - 1
+    ]
     if structure != (expected,):
         raise MigrationError("lifecycle schema missing or schema mismatch")
+
+
+def validate_job_query_privileges(privileges: tuple[object, ...] | None) -> None:
+    if privileges != (True,):
+        raise MigrationError("job query privileges differ from the supported schema")
 
 
 async def validate_current(
@@ -210,7 +271,9 @@ async def validate_current(
     history = await connection.execute(READ_LEDGER)
     validate_history(await history.fetchall())
     lifecycle = await connection.execute(READ_LIFECYCLE)
-    validate_lifecycle(await lifecycle.fetchone())
+    validate_lifecycle(await lifecycle.fetchone(), SUPPORTED[-1][0])
+    privileges = await connection.execute(READ_JOB_QUERY_PRIVILEGES)
+    validate_job_query_privileges(await privileges.fetchone())
 
 
 def _has_untracked_objects(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
@@ -231,7 +294,9 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
     """Advance one validated migration at a time, reacquiring the lock after commit."""
     scripts = []
     for path, (_, digest) in zip(
-        (BOOTSTRAP_PATH, LIFECYCLE_PATH, INPUT_UPLOADS_PATH), SUPPORTED, strict=True
+        (BOOTSTRAP_PATH, LIFECYCLE_PATH, INPUT_UPLOADS_PATH, JOB_QUERIES_PATH),
+        SUPPORTED,
+        strict=True,
     ):
         contents = path.read_bytes()
         if sha256(contents).hexdigest() != digest:
@@ -263,6 +328,9 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                         connection.execute(READ_LIFECYCLE).fetchone(), next_version - 1
                     )
                 if next_version == len(SUPPORTED):
+                    validate_job_query_privileges(
+                        connection.execute(READ_JOB_QUERY_PRIVILEGES).fetchone()
+                    )
                     return applied
                 if next_version == 1:
                     if connection.execute(HAS_LIFECYCLE).fetchone() == (True,):
@@ -270,12 +338,18 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                             "database contains untracked lifecycle objects"
                         )
                     _execute_lifecycle(connection, scripts[1])
-                else:
+                elif next_version == 2:
                     _execute_input_uploads(connection, scripts[2])
+                else:
+                    _execute_job_queries(connection, scripts[3])
                 version, digest = SUPPORTED[next_version]
                 validate_lifecycle(
                     connection.execute(READ_LIFECYCLE).fetchone(), version
                 )
+                if version == 3:
+                    validate_job_query_privileges(
+                        connection.execute(READ_JOB_QUERY_PRIVILEGES).fetchone()
+                    )
             else:
                 if _has_untracked_objects(connection):
                     raise MigrationError(
@@ -322,7 +396,7 @@ def main() -> int:
         )
         return 1
     print(
-        "Migrations through 002 applied." if applied else "Migrations already applied."
+        "Migrations through 003 applied." if applied else "Migrations already applied."
     )
     return 0
 

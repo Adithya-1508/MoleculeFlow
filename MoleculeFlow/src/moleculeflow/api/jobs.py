@@ -68,7 +68,7 @@ def authenticate(request: Request, bindings: dict[bytes, UUID | None]) -> UUID:
     )
 
 
-async def load_body(request: Request) -> JobSubmit:
+async def load_json(request: Request) -> object:
     values = request.headers.getlist("content-type")
     if (
         len(values) != 1
@@ -83,11 +83,15 @@ async def load_body(request: Request) -> JobSubmit:
             )
         body.extend(chunk)
     try:
-        data = parse_json(bytes(body))
+        return parse_json(bytes(body))
     except ValueError as error:
         raise SubmissionError(
             400, "INVALID_REQUEST", "Invalid JSON request body."
         ) from error
+
+
+async def load_body(request: Request) -> JobSubmit:
+    data = await load_json(request)
     try:
         return JobSubmit.model_validate(data)
     except ValidationError as error:

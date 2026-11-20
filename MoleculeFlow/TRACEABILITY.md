@@ -4,6 +4,7 @@ Feature-local CSV files provide machine-readable mappings.
 
 [T002 verification evidence](docs/operations/t002-verification.md) covers FR-M0-02 and NFR-M0-02.
 [T003 verification evidence](docs/operations/t003-verification.md) covers FR-M0-03 and NFR-M0-03.
+[M1 acceptance evidence](docs/operations/m1-acceptance.md#requirement-traceability) covers all six M1 requirements and three test journeys.
 
 | Requirement | Verification | Task | Expected evidence |
 |---|---|---|---|

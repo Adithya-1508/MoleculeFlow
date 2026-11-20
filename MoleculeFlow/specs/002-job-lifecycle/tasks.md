@@ -31,11 +31,11 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
   - Acceptance: Given a queued job, when I cancel twice, then the state stays CANCELLED and there is one cancellation event.
   - Required test: TEST-M1-03. Stable pagination and generic not-found for cross-tenant IDs.
   - Contract decision: [ADR 0004](../../docs/adr/0004-job-query-cancellation.md) defines cursor identity, queued cancellation audit and retention, and model discovery for the quickstart.
-  - Verification: [T103 verification](../../docs/operations/t103-verification.md) records local gates, cancellation races, pagination and restart evidence. Independent review and owner acceptance are pending.
+  - Verification: [T103 verification](../../docs/operations/t103-verification.md) records local gates, cancellation races, pagination and restart evidence. The owner accepted T103 after independent review. [PR #9](https://github.com/Adithya-1508/MoleculeFlow/pull/9) merged and [post-merge deterministic CI](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44731509614) passed 173 tests.
 
 ## Final Phase: Polish and verification
 
-Run [quickstart](quickstart.md), update evidence references and record constitution gate review.
+The [M1 acceptance assessment](../../docs/operations/m1-acceptance.md) records the [quickstart](quickstart.md), traceability and constitution gate review. Owner milestone sign-off and release authorization remain pending.
 
 ## Dependencies & Execution Order
 

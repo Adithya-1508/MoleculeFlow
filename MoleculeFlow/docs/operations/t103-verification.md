@@ -4,8 +4,10 @@ Local verification passed on 2026-11-20 from the T103 working tree based on
 `2581cf5c7cbd1359d1be6ecba20dc64aaa0a00c2`. The owner accepted T102 and
 [PR #8](https://github.com/Adithya-1508/MoleculeFlow/pull/8) merged at that
 revision. The [post-merge deterministic run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44345979809)
-passed for that revision. This records T103 evidence for independent
-review and owner acceptance.
+passed for that revision. The owner accepted T103 after independent review.
+[PR #9](https://github.com/Adithya-1508/MoleculeFlow/pull/9) merged at
+`184d8c22194cfdee7fce3617ee28a6538c2c9de6`, and the [post-merge deterministic run](https://github.com/Adithya-1508/MoleculeFlow/actions/runs/44731509614)
+passed 173 tests.
 
 ## Targeted review remediation
 

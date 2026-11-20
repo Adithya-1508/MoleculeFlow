@@ -5,7 +5,7 @@ Effort is engineering hours for one developer. Estimates assume existing Python 
 | Milestone | Depends on | Evidence at completion | Hours |
 |---|---|---|---:|
 | M0 Foundation | A01 | Repeatable bootstrap and CI quality gates | 16–28 |
-| M1 Durable lifecycle | M0 | Restart-safe submission, reads and cancellation | 35–55 |
+| M1 Durable lifecycle | M0 | Restart-safe submission, tenant input storage, reads and queued cancellation. [M1 acceptance assessment](docs/operations/m1-acceptance.md) | 35–55 |
 | M2 Worker execution | M1 | Two workers complete CPU mock jobs with verified results | 45–70 |
 | M3 Recovery | M2 | Fenced crash/retry protocol and fault traces | 45–75 |
 | M4 Scheduling | M3 | Resource eligibility, fairness and profile-driven policy | 50–80 |
@@ -15,6 +15,8 @@ Effort is engineering hours for one developer. Estimates assume existing Python 
 | M8 Observability | M3 | Correlated traces and actionable operator signals | 30–50 |
 | M9 Benchmarks | M5, M6, M7, M8 | Reproducible comparisons with uncertainty and fault evidence | 50–90 |
 | M10 Release | M9 and all prior gates | Hardened release candidate and explicit deployment boundary | 40–70 |
+
+M1 implementation is merged and the consolidated acceptance assessment awaits owner sign-off. M2–M10 remain planned.
 
 Total 451–758 hours before contingency. The first credible portfolio release candidate is M0–M3 at 141–228 hours, with crash evidence and a CPU mock. M4 and M9 contribute the scheduling comparison. M6 adds scientific credibility after calibration. Run M5–M8 in dependency order and defer hardware-heavy work to a suitable machine.
 

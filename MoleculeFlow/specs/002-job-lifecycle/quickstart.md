@@ -30,6 +30,10 @@ Evidence: Retain cancel-vs-submit/read tests and pagination fixture results.
 
 The local fixture setup seeds one enabled mock model and issues a tenant-scoped token. Export `MF_API` for the base URL and `MF_TOKEN` for that token. Use a unique key prefix per test run and preserve the same key for replays.
 
+Apply migration 003 and provision the same API cursor key across restarts.
+Use the explicit model metadata from the deterministic fixture. See the
+[T103 operator setup](../../docs/operations/development.md#t103-job-query-and-cancellation).
+
 ```bash
 curl --fail-with-body -H "Authorization: Bearer $MF_TOKEN" "$MF_API/v1/models"
 printf 'moleculeflow-fixture-v1' > /tmp/moleculeflow-fixture.bin
@@ -54,3 +58,9 @@ curl --fail-with-body -i -X POST "$MF_API/v1/jobs" \
 Expect 201 with a Location header, then 200 with the same job ID. Restart API and PostgreSQL with their volumes intact and read the Location with the same token. Send a modified request with the same key and assert 409. Send two POST requests to the cancel endpoint and verify a single CANCELLED transition. Use a second tenant token to verify the job and artifact reads return 404.
 
 Supply `{"reason":"integration fixture cleanup"}` as the JSON body for both cancellation requests. Compare the persisted cancellation event count using the test database fixture.
+
+Create a second job, request `GET /v1/jobs?limit=1`, and save the cursor in
+the test client. After restarting the API and PostgreSQL, resume the walk with
+the same filter and credentials. The continuation should still resolve.
+Replaying the first submission should identify the same cancelled job and
+the uploaded input should remain readable.

@@ -28,11 +28,12 @@ Cursor = AsyncCursor[dict[str, Any]]
 GLOBAL_ADMISSION_LOCK = 0x4D6F6C6541646D31
 GLOBAL_JOB_LIMIT = 1000
 STORAGE_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)
-JOB_FIELDS = """
+JOB_STATE_FIELDS = """
     j.id AS job_id, j.state, j.model_version_id, j.manifest_sha256, j.priority,
     j.max_runtime_seconds, j.created_at, j.updated_at, j.attempt_count,
-    j.cleanup_pending, j.failure_code, j.available_at, j.manifest_bytes
+    j.cleanup_pending, j.failure_code, j.available_at
 """
+JOB_FIELDS = JOB_STATE_FIELDS + ", j.manifest_bytes"
 UNAVAILABLE = "Required storage is unavailable."
 
 
@@ -53,9 +54,11 @@ class Prepared:
 
 def response_job(row: dict[str, Any]) -> dict[str, Any]:
     job = dict(row)
-    manifest = parse_json(job.pop("manifest_bytes"))
-    if "deadline_at" in manifest:
-        job["deadline_at"] = manifest["deadline_at"]
+    manifest_bytes = job.pop("manifest_bytes")
+    if manifest_bytes is not None:
+        manifest = parse_json(manifest_bytes)
+        if "deadline_at" in manifest:
+            job["deadline_at"] = manifest["deadline_at"]
     available = job.pop("available_at")
     if job["state"] == "RETRY_WAIT":
         job["next_eligible_at"] = utc_timestamp(available)

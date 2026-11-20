@@ -282,6 +282,25 @@ recreate the database and its test artifact root together. For a retained
 fixture, restore the matching 001 database and volume snapshot before
 running the current migrator.
 
+## T103 job query and cancellation
+
+Run the migrator through 003 before starting the API. Preserve the same
+operator-provisioned Fernet key across replica and process restarts. Use
+the pinned library's `Fernet.generate_key()` during secret provisioning
+and write the result directly to a private secret store. Pass it only to
+the API through `MOLECULEFLOW_CURSOR_KEY`, alongside the existing API
+assignments in the isolated launch environment. Missing or invalid keys
+return `503 STORAGE_UNAVAILABLE` for job listing. An API used for submission
+or readiness can run without pagination. Changing the key invalidates
+outstanding cursors. Disable access logs or redact query strings in
+proxies and request collectors.
+
+For each enabled model, configure `name`, `version`, `license_id`,
+`supports_batch`, and `max_batch_size` in operator-owned `models.manifest`.
+Use the model's actual metadata and license. An enabled entry with missing
+or invalid metadata makes the catalog return `503 STORAGE_UNAVAILABLE`
+until corrected. Detailed validation input is excluded from diagnostics.
+
 ## Operator response
 
 Queue age increases: check eligible pool capacity, blocked devices, reaper age and database wait. Rate-limit admission before adding workers if the DB is saturated. Orphan volume grows: inspect upload failures and tombstone/delete backlog. Lease expires: inspect runtime and heartbeat path, confirm supervisor exit and leave the physical slot quarantined until verified. Restore: stop admission and workers, restore DB and exact referenced artifact versions, verify checksums and result/attempt consistency, fence pre-restore worker sessions, then reopen traffic. Test readiness before resuming jobs.

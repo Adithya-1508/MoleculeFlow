@@ -22,6 +22,17 @@ replaced with a fresh reservation without releasing its old storage accounting.
 Completed keys are retained while their artifacts are retained. See
 [ADR 0003](../docs/adr/0003-input-artifacts.md) for the M1 policy.
 
-Pagination is stable keyset order `(created_at, job_id)` descending with a tenant-bound opaque cursor, max200 records, default50. Concurrent creation may appear only on a new first page; a page walk promises no snapshot isolation. The cursor expires after24h and returns400 INVALID_CURSOR when invalid. Tenant identity is always taken from auth, never query/body. Cross-tenant identifiers return404.
+Job pagination uses stable keyset order `(created_at, job_id)` descending.
+Page size is 1–200 and defaults to 50. The opaque cursor binds to the jobs
+endpoint, authenticated tenant and exact state filter, including omission.
+Page size may change. The encoded input cap is 2048 characters. Continuation
+preserves the original 24-hour expiry. Malformed, tampered, expired,
+incompatible and cross-tenant cursors return `400 INVALID_CURSOR`. A key
+change invalidates outstanding cursors. Cross-tenant job identifiers return 404.
+
+A walk reads committed data without snapshot isolation. New jobs ahead of
+the anchor appear in a new walk. A job that commits behind the anchor can
+appear on a later page. Cancellation keeps the sort key fixed and can change
+state-filter membership. See [ADR 0004](../docs/adr/0004-job-query-cancellation.md).
 
 Schema files under `schemas/` are JSON Schema2020-12. `schema-bundle.json` contains the shared authoritative definitions; named schema files are self-contained derived views and must be regenerated atomically when definitions change. OpenAPI component definitions must remain structurally equal to the bundle. Examples are schema fixtures, not real jobs or credentials. `examples/index.json` maps each example to its schema. Future CI checks reference resolution, example validity, duplicate operation IDs, and breaking changes against the last approved contract baseline.

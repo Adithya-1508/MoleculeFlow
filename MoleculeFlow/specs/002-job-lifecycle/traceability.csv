@@ -3,5 +3,5 @@ FR-M1-01,TEST-M1-01,T101,"Retain API contract evidence, immutable manifest golde
 NFR-M1-01,TEST-M1-01,T101,"Retain two-session SQL race and independent normalized-request replay evidence."
 FR-M1-02,TEST-M1-02,T102,"[Verification](docs/operations/t102-verification.md#acceptance-evidence) records tenant ownership, replay, durable publication, cleanup and restart."
 NFR-M1-02,TEST-M1-02,T102,"[Verification](docs/operations/t102-verification.md#acceptance-evidence) records chunked oversize rejection, digest validation, traversal protection and corrupt reads."
-FR-M1-03,TEST-M1-03,T103,Retain cancel-vs-submit/read tests and pagination fixture results.
-NFR-M1-03,TEST-M1-03,T103,Retain cancel-vs-submit/read tests and pagination fixture results.
+FR-M1-03,TEST-M1-03,T103,"[Live HTTP, cancellation races, rollback and restart](docs/operations/t103-verification.md#requirement-evidence)."
+NFR-M1-03,TEST-M1-03,T103,"[Tenant isolation, keyset traversal and query plans](docs/operations/t103-verification.md#requirement-evidence)."

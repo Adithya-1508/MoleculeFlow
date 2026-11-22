@@ -145,12 +145,12 @@ def checked_launchers(binary, fingerprints):
             if (hashlib.sha256(normalized.encode()).hexdigest() != fingerprint
                     or not launcher.endswith(footer)):
                 raise ValueError(f"Unknown Lefthook 2.2.2 launcher template for {name}")
-            flag = " --no-stage-fixed" if name == "pre-commit" else ""
+            flags = " --force --no-stage-fixed" if name == "pre-commit" else " --force"
             launchers[name] = (
                 launcher.removesuffix(footer)
                 + "export GIT_OPTIONAL_LOCKS=0\n"
                 + f"LEFTHOOK_BIN={shlex.quote(binary.as_posix())}\n"
-                + f'call_lefthook run{flag} "{name}" "$@"\n'
+                + f'call_lefthook run{flags} "{name}" "$@"\n'
             ).encode()
     return launchers
 

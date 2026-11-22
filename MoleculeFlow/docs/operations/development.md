@@ -114,11 +114,14 @@ validated launchers export `GIT_OPTIONAL_LOCKS=0` before invoking Lefthook,
 set `LEFTHOOK_BIN` to the verified absolute path, and use this pre-commit call:
 
 ```sh
-call_lefthook run --no-stage-fixed "pre-commit" "$@"
+call_lefthook run --force --no-stage-fixed "pre-commit" "$@"
 ```
 
-Pre-push uses the stock `call_lefthook run "pre-push" "$@"` invocation and
-forwards Git's ref input. The index guard relies on these launcher changes.
+Pre-push uses `call_lefthook run --force "pre-push" "$@"` and forwards Git's
+ref input. Both launchers use `--force` so Lefthook runs each job even when
+its file discovery finds no changes. In particular, an up-to-date tracking
+branch must not suppress checks for other refs supplied to pre-push. The
+index guard relies on these launcher changes.
 Use the project installer for reinstallations. A direct `lefthook install`
 can regenerate the stock launchers, so resolve that manually before
 reinstalling. Upgrades require new binary and template verification.

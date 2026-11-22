@@ -62,6 +62,103 @@ These bounds validate configuration inputs. The foundation runs lint, type
 checks and unit tests without starting services. Use the T003 Compose
 verification below for the full M0 suite and PostgreSQL service measurements.
 
+## Opt-in developer tools
+
+The hooks use the pinned Python environment above. Use a standalone Git clone
+on native WSL2 ext4 for the performance reference. Windows Git Bash is supported
+with its own pinned Windows environment and may take longer. Start at the Git
+root, which contains the `MoleculeFlow/` project directory.
+
+### Verify and place the binaries
+
+Download Lefthook 2.2.2 and Delta 0.21.2 from their release pages. Compare the
+artifact SHA-256 with the matching row before extracting or copying it.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| [Lefthook 2.2.2](https://github.com/evilmartians/lefthook/releases/tag/v2.2.2), Linux x86-64 binary | `4fbf89eb7748c6aed84d833ee1a29edac48fae614468ca9a82896ec32f2800b6` |
+| Lefthook 2.2.2, Windows x86-64 executable | `d45842ed8c7c3d8931f779a6d7eb819cdd12251bdf9ff447352c975d6fcb5b7f` |
+| [Delta 0.21.2](https://github.com/dandavison/delta/releases/tag/0.21.2), Linux x86-64 GNU archive | `5d41046c4ada17e7d080e1e5dbbd46544146bb5597e2ab56881a8c594272cd06` |
+| Delta 0.21.2, Windows x86-64 MSVC archive | `494af2013670f0304320d5e3ab5496274e5dd95cb1ce442181e3ce677f56af3d` |
+
+Use `sha256sum` in Bash or `Get-FileHash -Algorithm SHA256` in PowerShell.
+Lefthook publishes `lefthook_checksums.txt`. Verify its assets against the
+signed release with `gh release verify-asset v2.2.2 PATH -R evilmartians/lefthook`.
+The Delta release has GitHub asset digests. Extract only the Delta executable.
+Keep each version in its own user directory, for example `lefthook-2.2.2/`
+and `delta-0.21.2/` below `~/.local/share/moleculeflow/tooling/` on WSL or
+`%LOCALAPPDATA%\MoleculeFlow\tooling` on Windows. Set executable permission
+on Linux and check both tools' versions.
+
+### Enable or remove the local hooks
+
+Use the verified Lefthook executable for the current shell. For example, on
+native WSL, from the Git root:
+
+```bash
+lefthook_bin="$HOME/.local/share/moleculeflow/tooling/lefthook-2.2.2/lefthook"
+bash MoleculeFlow/scripts/check_git_hook.sh install "$lefthook_bin"
+```
+
+In Windows Git Bash, point `lefthook_bin` to the verified `lefthook.exe`,
+for example `$(cygpath -u "$LOCALAPPDATA")/MoleculeFlow/tooling/lefthook-2.2.2/lefthook.exe`.
+Use the same install command. The installer checks the executable SHA-256,
+generates both launchers in a temporary Git repository with an isolated Git
+configuration, then verifies the complete release-specific templates. It
+normalizes line endings and the two legitimate executable-path references
+before hashing. An unknown binary or template stops installation.
+
+Lefthook 2.2.2 exposes `--no-stage-fixed` as a CLI option. The YAML
+`stage_fixed: false` leaves Lefthook's partial-staging guard active. The two
+validated launchers export `GIT_OPTIONAL_LOCKS=0` before invoking Lefthook,
+set `LEFTHOOK_BIN` to the verified absolute path, and use this pre-commit call:
+
+```sh
+call_lefthook run --no-stage-fixed "pre-commit" "$@"
+```
+
+Pre-push uses the stock `call_lefthook run "pre-push" "$@"` invocation and
+forwards Git's ref input. The index guard relies on these launcher changes.
+Use the project installer for reinstallations. A direct `lefthook install`
+can regenerate the stock launchers, so resolve that manually before
+reinstalling. Upgrades require new binary and template verification.
+
+Repeat installation with the same binary path to confirm ownership and keep
+existing matching launchers byte-identical. The installer refuses custom
+`core.hooksPath`, linked worktrees, and unrecognized pre-commit or pre-push
+files. It creates missing launchers without replacing existing paths. Other
+hooks stay in place. If the setup lock remains after interruption, verify no
+setup process is running before removing the empty
+`moleculeflow-phase1.lock` directory from the Git hooks directory.
+
+For rollback, run:
+
+```bash
+bash MoleculeFlow/scripts/check_git_hook.sh uninstall "$lefthook_bin"
+```
+
+Uninstall removes only byte-identical, owned launchers. It is safe to repeat.
+Keep the original binary at its original path through rollback. Restore the
+verified artifact there first if it has been moved or removed. If a launcher
+has been edited by another tool, inspect and resolve it manually before
+rerunning setup. After all checkouts are opted out, remove any unused versioned
+binary directories you installed. The procedure has no pager setting to restore.
+
+Commit checks read staged Python blobs and reject selected credential paths
+before whitespace checks. Only the tracked `MoleculeFlow/.env.example` is
+exempt from the environment-file path check. Pre-push compares migrations
+000–003 on every outgoing branch tip against v0.2.0. It runs mypy and canonical
+contract validation once on the current working tree. GitHub Actions verifies
+the actual pushed revision and runs the PostgreSQL acceptance suite.
+
+Delta is optional. Use it for a single command without changing Git settings:
+
+```bash
+git --no-pager diff | "$delta_bin" --paging=never
+```
+
+Set `delta_bin` to the verified executable for the current shell.
+
 ## T002 planning checks
 
 From `MoleculeFlow/`, run these commands after the locked bootstrap.

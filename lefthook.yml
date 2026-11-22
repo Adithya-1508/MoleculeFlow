@@ -1,0 +1,14 @@
+no_auto_install: true
+assert_lefthook_installed: true
+
+pre-commit:
+  jobs:
+    - name: staged-checks
+      stage_fixed: false
+      run: bash MoleculeFlow/scripts/check_git_hook.sh pre-commit
+
+pre-push:
+  jobs:
+    - name: migrations-types-contracts
+      use_stdin: true
+      run: bash MoleculeFlow/scripts/check_git_hook.sh pre-push

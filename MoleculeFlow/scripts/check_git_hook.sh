@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 PYTHONDONTWRITEBYTECODE=1
 
-run_uv() {
-    uv run --offline --no-sync --no-python-downloads "$@"
+require_environment() {
+    local environment=${UV_PROJECT_ENVIRONMENT:-.venv} platform=linux
+    case "$(uname -s)" in
+        MINGW*|MSYS*)
+            environment=$(cygpath -u "$environment")
+            project_python="$environment/Scripts/python.exe"
+            project_ruff="$environment/Scripts/ruff.exe"
+            cache_device=nul
+            platform=win32 ;;
+        *)
+            project_python="$environment/bin/python"
+            project_ruff="$environment/bin/ruff"
+            cache_device=/dev/null ;;
+    esac
+    if [[ ! -f "$environment/pyvenv.cfg" || ! -x "$project_python" ]] ||
+        ! "$project_python" -I -B -c 'import sys; from os.path import samefile; raise SystemExit(not (sys.version_info[:3] == (3, 12, 13) and sys.platform == sys.argv[1] and sys.prefix != sys.base_prefix and samefile(sys.prefix, sys.argv[2])))' "$platform" "$environment" 2>/dev/null; then
+        printf '%s\n' 'MoleculeFlow requires the approved existing Python environment (CPython 3.12.13). Run the locked bootstrap in the development guide or set UV_PROJECT_ENVIRONMENT to that environment.' >&2
+        return 1
+    fi
 }
 
 check_staged() {
-    git diff --cached --no-renames --name-only --diff-filter=ACMRT -z |
+    cd MoleculeFlow
+    git -C .. diff --cached --no-renames --name-only --diff-filter=ACMRT -z |
         while IFS= read -r -d '' path; do
             if [[ "$path" == MoleculeFlow/.env.example ]]; then
                 continue
@@ -18,209 +37,97 @@ check_staged() {
             esac
             case "$path" in
                 MoleculeFlow/*.py|MoleculeFlow/*.pyi)
-                    (
-                        cd MoleculeFlow
-                        filename=${path#MoleculeFlow/}
-                        git -C .. cat-file blob ":$path" |
-                            run_uv ruff check --config pyproject.toml --no-cache --force-exclude --stdin-filename "$filename" -
-                        if ! git -C .. cat-file blob ":$path" |
-                            run_uv ruff format --config pyproject.toml --no-cache --check --force-exclude --stdin-filename "$filename" -; then
-                            printf 'Ruff format verification failed for %q.\n' "$path" >&2
+                    if [[ -z ${project_python:-} ]]; then
+                        require_environment
+                        if [[ ! -x "$project_ruff" ]]; then
+                            printf '%s\n' 'Ruff is missing from the approved environment. Run the locked bootstrap in the development guide.' >&2
                             exit 1
                         fi
-                    ) ;;
+                    fi
+                    filename=${path#MoleculeFlow/}
+                    git -C .. cat-file blob ":$path" |
+                        "$project_ruff" check --config pyproject.toml --no-cache --force-exclude --stdin-filename "$filename" -
+                    if ! git -C .. cat-file blob ":$path" |
+                        "$project_ruff" format --config pyproject.toml --no-cache --check --force-exclude --stdin-filename "$filename" -; then
+                        printf 'Ruff format verification failed for %q.\n' "$path" >&2
+                        exit 1
+                    fi ;;
             esac
         done
 
-    # The credential-path filter must run before Git can print offending lines.
-    if ! git diff --cached --check >/dev/null; then
+    # Discard Git output so whitespace checks cannot print staged contents.
+    if ! git -C .. diff --cached --check >/dev/null; then
         printf '%s\n' 'Staged changes contain trailing whitespace or a conflict marker.' >&2
         return 1
     fi
 }
 
+malformed_ref() {
+    printf '%s\n' 'Malformed pre-push ref record. Retry the push with Git.' >&2
+    return 1
+}
+
 check_push() {
     local release=12fc528bbfd69c5b811a7793917bb8669c2eab01
-    local branch_update=0 local_ref local_oid remote_ref remote_oid cache_device
+    local input= line local_ref local_oid remote_ref remote_oid length zero
+    local release_tree= outgoing_tree
+    local pattern='^([^[:space:]]+) ([0-9a-f]+) ([^[:space:]]+) ([0-9a-f]+)$'
+    local -a paths=(
+        MoleculeFlow/migrations/000_bootstrap.sql
+        MoleculeFlow/migrations/001_lifecycle.sql
+        MoleculeFlow/migrations/002_input_uploads.sql
+        MoleculeFlow/migrations/003_job_queries.sql
+    ) release_entries
 
-    while read -r local_ref local_oid remote_ref remote_oid; do
-        [[ "$local_ref" != '(delete)' && "$remote_ref" == refs/heads/* ]] || continue
-        branch_update=1
+    # Read through EOF so Bash cannot silently drop NULs or a truncated line.
+    if IFS= read -r -d '' input; then malformed_ref; return 1; fi
+    [[ -n "$input" ]] || return 0
+    if [[ "$input" != *$'\n' ]]; then malformed_ref; return 1; fi
+    case "$(git rev-parse --show-object-format)" in
+        sha1) length=40 ;;
+        sha256) length=64 ;;
+        *) malformed_ref; return 1 ;;
+    esac
+    printf -v zero "%0*d" "$length" 0
 
-        if ! git cat-file -e "$release^{commit}"; then
-            printf '%s\n' 'Accepted v0.2.0 commit is unavailable. Fetch the complete release history.' >&2
-            return 1
+    while IFS= read -r line; do
+        if [[ ! "$line" =~ $pattern ]]; then malformed_ref; return 1; fi
+        local_ref=${BASH_REMATCH[1]} local_oid=${BASH_REMATCH[2]}
+        remote_ref=${BASH_REMATCH[3]} remote_oid=${BASH_REMATCH[4]}
+        if (( ${#local_oid} != length || ${#remote_oid} != length )) ||
+            [[ "$remote_ref" != refs/* ]] || ! git check-ref-format "$remote_ref"; then
+            malformed_ref; return 1
         fi
-        if ! git diff --quiet --no-ext-diff --no-textconv "$release" "$local_oid" -- \
-            MoleculeFlow/migrations/000_bootstrap.sql \
-            MoleculeFlow/migrations/001_lifecycle.sql \
-            MoleculeFlow/migrations/002_input_uploads.sql \
-            MoleculeFlow/migrations/003_job_queries.sql; then
+        if [[ "$local_ref" == '(delete)' ]]; then
+            if [[ "$local_oid" != "$zero" ]]; then malformed_ref; return 1; fi
+            continue
+        fi
+        if [[ "$local_oid" == "$zero" ]]; then malformed_ref; return 1; fi
+        [[ "$remote_ref" == refs/heads/* ]] || continue
+
+        if [[ -z "$release_tree" ]]; then
+            if ! release_tree=$(git --no-replace-objects ls-tree --full-tree "$release^{commit}" -- "${paths[@]}" 2>/dev/null); then
+                printf '%s\n' 'Accepted v0.2.0 commit is unavailable. Fetch the complete release history.' >&2
+                return 1
+            fi
+            mapfile -t release_entries <<< "$release_tree"
+            if (( ${#release_entries[@]} != ${#paths[@]} )); then
+                printf '%s\n' 'Could not verify all four accepted migration entries.' >&2
+                return 1
+            fi
+        fi
+        if ! outgoing_tree=$(git --no-replace-objects ls-tree --full-tree "$local_oid^{commit}" -- "${paths[@]}") ||
+            [[ "$outgoing_tree" != "$release_tree" ]]; then
             printf 'Accepted migration differs or could not be verified for %s.\n' "$remote_ref" >&2
             return 1
         fi
-    done
+    done < <(printf '%s' "$input")
 
-    (( branch_update )) || return 0
-
+    [[ -n "$release_tree" ]] || return 0
     cd MoleculeFlow
-    export PYTHONDONTWRITEBYTECODE=1
-    case "$(uname -s)" in
-        MINGW*|MSYS*) cache_device=nul ;;
-        *) cache_device=/dev/null ;;
-    esac
-    run_uv mypy --platform linux --no-incremental --cache-dir "$cache_device"
-    run_uv python -B scripts/validate_contracts.py
-}
-
-manage_hooks() {
-    cd MoleculeFlow
-    run_uv python -B - "$@" <<'PY'
-import hashlib
-import os
-from pathlib import Path
-import re
-import shlex
-import subprocess
-import sys
-import tempfile
-
-# Fingerprints cover the entire stock v2.2.2 launcher after normalizing LF
-# and replacing the two occurrences of the verified executable path.
-RELEASES = {
-    "linux": (
-        "4fbf89eb7748c6aed84d833ee1a29edac48fae614468ca9a82896ec32f2800b6",
-        {
-            "pre-commit": "a71d22237b3e74fb42310400678b3f8182d9616622609922bcc796d357c94c5f",
-            "pre-push": "0573ab752842812b15bd8b30aa70981d8dd89276fb2c1b5090cacd7cfa1926e6",
-        },
-    ),
-    "win32": (
-        "d45842ed8c7c3d8931f779a6d7eb819cdd12251bdf9ff447352c975d6fcb5b7f",
-        {
-            "pre-commit": "c0af04e28e683b2d27317f60889a33aa3626320ec18380141a3ff41aacc71170",
-            "pre-push": "61055feae3278354de8fb62cedfe4119d7ea978c7a0de7cc1360aa6f7857da42",
-        },
-    ),
-}
-
-def git_path(flag):
-    output = subprocess.check_output(
-        ["git", "rev-parse", "--path-format=absolute", *flag], encoding="utf-8"
-    )
-    return Path(output.rstrip("\n"))
-
-def checked_launchers(binary, fingerprints):
-    # Isolate template generation from repository and user Git configuration.
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("GIT_", "LEFTHOOK_"))}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    with tempfile.TemporaryDirectory(prefix="moleculeflow-lefthook-") as tmp:
-        root = Path(tmp)
-        subprocess.run(["git", "init", "-q", "--template="], cwd=root, env=env, check=True)
-        (root / "lefthook.yml").write_text(
-            "assert_lefthook_installed: true\nno_auto_install: true\n"
-            "pre-commit: {}\npre-push: {}\n", encoding="utf-8", newline="\n",
-        )
-        subprocess.run(
-            [str(binary), "install", *fingerprints],
-            cwd=root, env=env, stdout=subprocess.DEVNULL, check=True,
-        )
-        launchers = {}
-        binary_path = os.path.normcase(binary.as_posix())
-        for name, fingerprint in fingerprints.items():
-            launcher = (root / ".git/hooks" / name).read_text(encoding="utf-8")
-            lines = []
-            for line in launcher.splitlines():
-                match = (re.fullmatch(r'  elif (.+) -h >/dev/null 2>&1', line)
-                         or re.fullmatch(r'    (.+) "\$@"', line))
-                if match:
-                    rendered = [os.path.normcase(part.replace("\\", "/"))
-                                for part in shlex.split(match[1])]
-                    if rendered == [binary_path]:
-                        line = line.replace(match[1], "@VERIFIED_BINARY@")
-                lines.append(line)
-            normalized = "\n".join(lines) + "\n"
-            footer = f'call_lefthook run "{name}" "$@"\n'
-            if (hashlib.sha256(normalized.encode()).hexdigest() != fingerprint
-                    or not launcher.endswith(footer)):
-                raise ValueError(f"Unknown Lefthook 2.2.2 launcher template for {name}")
-            flags = " --force --no-stage-fixed" if name == "pre-commit" else " --force"
-            launchers[name] = (
-                launcher.removesuffix(footer)
-                + "export GIT_OPTIONAL_LOCKS=0\n"
-                + f"LEFTHOOK_BIN={shlex.quote(binary.as_posix())}\n"
-                + f'call_lefthook run{flags} "{name}" "$@"\n'
-            ).encode()
-    return launchers
-
-def update_hooks(hooks, launchers, action):
-    # Serialize this procedure and publish complete files without replacing a path.
-    if action == "uninstall" and not hooks.exists():
-        return
-    hooks.mkdir(exist_ok=True)
-    lock = hooks / "moleculeflow-phase1.lock"
-    lock.mkdir()
-    try:
-        present = set()
-        for name, expected in launchers.items():
-            path = hooks / name
-            if path.is_symlink() or path.is_junction() or (
-                path.exists() and (not path.is_file() or path.read_bytes() != expected)
-            ):
-                raise ValueError(f"Unrecognized existing hook: {path}. No hook was changed.")
-            if path.exists():
-                present.add(name)
-
-        if action == "uninstall":
-            for name in present:
-                (hooks / name).unlink()
-            return
-
-        installed = []
-        with tempfile.TemporaryDirectory(prefix="moleculeflow-", dir=hooks) as tmp:
-            try:
-                for name, data in launchers.items():
-                    if name in present:
-                        continue
-                    staged = Path(tmp) / name
-                    staged.write_bytes(data)
-                    staged.chmod(0o755)
-                    target = hooks / name
-                    os.link(staged, target)
-                    installed.append(target)
-            except OSError:
-                for target in installed:
-                    if not target.is_symlink() and target.read_bytes() == launchers[target.name]:
-                        target.unlink()
-                raise
-    finally:
-        lock.rmdir()
-
-try:
-    action, supplied = sys.argv[1:]
-    binary = Path(supplied).resolve(strict=True)
-    if sys.platform not in RELEASES:
-        raise ValueError("Use native Linux or Windows Git Bash with an approved binary")
-    checksum, fingerprints = RELEASES[sys.platform]
-    with binary.open("rb") as executable:
-        if hashlib.file_digest(executable, "sha256").hexdigest() != checksum:
-            raise ValueError("Lefthook binary does not match the approved 2.2.2 artifact")
-
-    config = subprocess.run(["git", "config", "--get", "core.hooksPath"], capture_output=True)
-    if config.returncode != 1:
-        raise ValueError("Expected default core.hooksPath. Existing Git configuration was preserved.")
-    if git_path(["--git-dir"]) != git_path(["--git-common-dir"]):
-        raise ValueError("Use a standalone Git clone. Linked worktrees share their hooks.")
-    hooks = git_path(["--git-path", "hooks"])
-    if hooks.is_symlink() or hooks.is_junction() or (hooks.exists() and not hooks.is_dir()):
-        raise ValueError("Expected a regular Git hooks directory")
-
-    update_hooks(hooks, checked_launchers(binary, fingerprints), action)
-    print(f"MoleculeFlow Lefthook {action} complete. Unrelated hooks were preserved.")
-except (OSError, ValueError, subprocess.CalledProcessError) as error:
-    raise SystemExit(f"MoleculeFlow hook setup: {error}")
-PY
+    require_environment
+    "$project_python" -B -m mypy --platform linux --no-incremental --cache-dir "$cache_device"
+    "$project_python" -B scripts/validate_contracts.py
 }
 
 case "${1:-}" in
@@ -229,7 +136,9 @@ case "${1:-}" in
             printf 'Usage: %s %s /path/to/lefthook\n' "$0" "$1" >&2
             exit 2
         fi
-        manage_hooks "$@" ;;
+        cd MoleculeFlow
+        require_environment
+        "$project_python" -I -B scripts/manage_git_hooks.py "$@" ;;
     pre-commit) check_staged ;;
     pre-push) check_push ;;
     *) printf 'Usage: %s {install|uninstall|pre-commit|pre-push}\n' "$0" >&2; exit 2 ;;

@@ -124,14 +124,36 @@ branch must not suppress checks for other refs supplied to pre-push. The
 index guard relies on these launcher changes.
 Use the project installer for reinstallations. A direct `lefthook install`
 can regenerate the stock launchers, so resolve that manually before
-reinstalling. Upgrades require new binary and template verification.
+reinstalling. Upgrades require new binary and template verification. Uninstall
+the launchers with the checkout and binary that installed them before upgrading,
+then install the revised launchers from the new checkout.
+
+Each installed launcher requires the regular root `lefthook.yml` file. A
+historical checkout without that file blocks hook dispatch, even for an empty
+push stream or a tag or deletion update. Switch back to a tooling checkout to
+uninstall, or uninstall before switching to historical source.
+
+Hook checks use executables from an existing CPython 3.12.13 project environment
+directly. Use the locked bootstrap above to prepare `MoleculeFlow/.venv` or
+set `UV_PROJECT_ENVIRONMENT` to an approved existing environment. The hook
+does not invoke uv to create or synchronize an environment.
 
 Repeat installation with the same binary path to confirm ownership and keep
 existing matching launchers byte-identical. The installer refuses custom
 `core.hooksPath`, linked worktrees, and unrecognized pre-commit or pre-push
-files. It creates missing launchers without replacing existing paths. Other
-hooks stay in place. If the setup lock remains after interruption, verify no
-setup process is running before removing the empty
+files. It refuses redirected ancestor directories, symlinks and junctions,
+and linked hook files. On Linux it opens the directory chain without following
+links and updates names relative to the pinned hooks descriptor. On Windows it
+holds non-reparse directory handles without delete sharing. The setup
+lock coordinates this installer. Avoid concurrent edits to hook files by other
+processes under the same account.
+
+It publishes complete launchers without replacing existing paths and checks
+POSIX executability. Other hooks stay in place. On partial failure, inspect
+the reported remaining hook state before retrying. A failed install attempts
+to roll back launchers it published. Uninstall can be retried to remove the
+remaining owned launchers. If installation left a lock after interruption,
+verify no setup process is running before removing the empty
 `moleculeflow-phase1.lock` directory from the Git hooks directory.
 
 For rollback, run:
@@ -150,9 +172,13 @@ binary directories you installed. The procedure has no pager setting to restore.
 Commit checks read staged Python blobs and reject selected credential paths
 before whitespace checks. Only the tracked `MoleculeFlow/.env.example` is
 exempt from the environment-file path check. Pre-push compares migrations
-000–003 on every outgoing branch tip against v0.2.0. It runs mypy and canonical
-contract validation once on the current working tree. GitHub Actions verifies
-the actual pushed revision and runs the PostgreSQL acceptance suite.
+000–003 on every outgoing branch tip against v0.2.0 using exact tree entries
+with Git replacement objects disabled. Forward additions remain permitted.
+Nonempty input must contain complete Git ref records. A configured hook
+accepts an empty stream and validates tag and deletion record syntax before
+skipping branch checks. It runs mypy and canonical contract validation once
+on the current working tree. GitHub Actions verifies the actual pushed revision
+and runs the PostgreSQL acceptance suite.
 
 Delta is optional. Use it for a single command without changing Git settings:
 

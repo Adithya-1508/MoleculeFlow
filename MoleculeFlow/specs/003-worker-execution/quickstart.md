@@ -1,14 +1,22 @@
 # Validation Quickstart: Distributed worker execution
 
-Planned after implementation. Start the CPU-only Compose profile with `docker compose -f deploy/compose.yaml up -d`. Apply the feature migration if applicable. Run `uv run pytest -m m2` against a fresh test database. Capture each expected observation below.
+Run `bash scripts/verify_postgres.sh -m m2` from the project directory on
+native Linux or WSL2. It starts the pinned CPU-only PostgreSQL Compose profile,
+provisions disposable database credentials and runs the applicable worker tests.
 
 ### TEST-M2-01 — Register and claim
 
 Given two workers polling a single queued job, when they race, then exactly one live grant exists.
 
-Negative case: Replay a lost claim response without assigning new work. A replaced boot cannot mutate current jobs.
+Verify receipt and manifest identity after API and PostgreSQL restart, including
+an empty receipt. Verify rejection for replaced epochs, wrong worker or slot,
+unauthorized tenant-pool access and exhausted counters. Hold one queued job
+lock to show that another eligible job can be selected. Inject a SQL failure
+after the transition and receipt writes, then read back the job, attempt, slot,
+receipt and audit state.
 
-Evidence: Retain two-process claims, replay and epoch rejection transcripts.
+Evidence: Retain two-process claims, replay and epoch rejection transcripts
+with the PostgreSQL readbacks.
 
 ### TEST-M2-02 — Execute deterministic mock
 

@@ -435,6 +435,38 @@ Use the model's actual metadata and license. An enabled entry with missing
 or invalid metadata makes the catalog return `503 STORAGE_UNAVAILABLE`
 until corrected. Detailed validation input is excluded from diagnostics.
 
+## T201 worker registration and claiming
+
+Before upgrading a retained 003 database, provision
+`moleculeflow_worker_api` with a separate login and connection limit of eight.
+Fresh Compose instances create the role during initialization. Give it a
+password through `MOLECULEFLOW_WORKER_API_PASSWORD` on fresh Compose instances.
+The owner runs the migrator through 004. Configure
+`MOLECULEFLOW_WORKER_DATABASE_DSN` only in the API process. Supervisors use
+worker bearer credentials and have no PostgreSQL login.
+
+The operator provisions one `moleculeflow.worker_slots` row per assigned
+physical slot with a stable worker UUID, pool, runtime SHA-256, CPU and memory
+ceilings, and the SHA-256 bytes of an independently generated worker bearer
+credential. Store the raw credential in the supervisor secret store. Provision
+allowed model versions in `moleculeflow.worker_models` and eligible tenant/pool
+pairs in `moleculeflow.worker_pool_tenants`. Configure
+`tenants.max_active_slots` as needed. Its default is one and zero disables new
+claims for that tenant. The API uses the lower of the registered resource
+report and the operator ceiling for placement.
+
+Generate a random boot UUID on each new supervisor boot. A response-loss retry
+uses that same boot UUID and profile. A claim retry uses the same session,
+epoch, slot, request UUID and `max_jobs`. A new poll generates a new request UUID.
+The worker API retains receipts, including empty receipts, for the lifetime of
+the T201 database. Resetting a supervisor or letting its lease expire preserves
+the physical reservation. Resolve a stranded slot with verified operator
+isolation under the [worker protocol](../../contracts/worker-protocol.md).
+
+For an application rollback across 004, stop traffic and use the matching 003
+database and artifact snapshot. Fence pre-restore workers and reconcile
+acknowledgments and reservations created after the snapshot before reopening.
+
 ## M1 acceptance workflow
 
 Run the [M1 quickstart](../../specs/002-job-lifecycle/quickstart.md) in a

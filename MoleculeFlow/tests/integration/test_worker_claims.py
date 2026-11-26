@@ -1,0 +1,673 @@
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from threading import Barrier
+from time import monotonic, sleep
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import psycopg
+import pytest
+import rfc8785
+from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from pydantic import SecretStr
+from starlette.types import Message, Receive, Scope, Send
+
+from moleculeflow import migrations
+from moleculeflow.api import create_app
+from moleculeflow.settings import Settings
+from src.moleculeflow.db import claims
+from src.moleculeflow.db.submission import Cursor
+from tests.integration.test_submission import (
+    MODEL,
+    OTHER,
+    OTHER_TOKEN,
+    RESOURCES,
+    TENANT,
+    TOKEN,
+    Seeded,
+    api_process,
+    check_schema,
+    compose_command,
+    compose_port,
+    error,
+    submit,
+)
+from tests.integration.test_submission import database as database
+from tests.integration.test_submission import seeded as seeded
+
+pytestmark = pytest.mark.m2
+REGISTER = "/internal/v1/workers/register"
+CLAIM = "/internal/v1/claims"
+BIGINT_MAX = 9223372036854775807
+
+
+@dataclass(frozen=True)
+class Worker:
+    token: str
+    inventory: dict[str, Any]
+
+    @classmethod
+    def new(cls) -> "Worker":
+        return cls(
+            uuid4().hex + uuid4().hex,
+            {
+                "worker_id": str(uuid4()),
+                "slot_id": str(uuid4()),
+                "boot_id": str(uuid4()),
+                "pool": "trusted-cpu",
+                "model_version_ids": [str(MODEL)],
+                "runtime_sha256": "c" * 64,
+                "reported_resources": RESOURCES,
+            },
+        )
+
+    @property
+    def auth(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+    def register(self, client: httpx.Client, **changes: Any) -> httpx.Response:
+        return client.post(REGISTER, headers=self.auth, json=self.inventory | changes)
+
+
+@dataclass(frozen=True)
+class Scenario:
+    seeded: Seeded
+    settings: Settings
+    workers: tuple[Worker, Worker]
+
+    def read(self, query: str, *params: Any) -> list[tuple[Any, ...]]:
+        with psycopg.connect(self.seeded.admin, connect_timeout=3) as db:
+            return db.execute(query, params).fetchall()
+
+    def counts(self) -> tuple[Any, ...]:
+        return self.read(
+            "SELECT (SELECT count(*) FROM moleculeflow.attempts), "
+            "(SELECT count(*) FROM moleculeflow.claim_receipts), "
+            "(SELECT count(*) FROM moleculeflow.events WHERE type='ATTEMPT_CLAIMED'), "
+            "(SELECT count(*) FROM moleculeflow.worker_slots "
+            "WHERE occupant_attempt_id IS NOT NULL)"
+        )[0]
+
+
+@pytest.fixture
+def scenario(seeded: Seeded) -> Scenario:
+    workers = Worker.new(), Worker.new()
+    info = conninfo_to_dict(seeded.admin)
+    worker_dsn = make_conninfo(
+        os.environ["MOLECULEFLOW_TEST_WORKER_DSN"],
+        dbname=info["dbname"],
+        port=info["port"],
+    )
+    with psycopg.connect(seeded.admin, connect_timeout=3) as db:
+        db.execute(
+            "INSERT INTO moleculeflow.worker_pool_tenants VALUES (%s, %s)",
+            ("trusted-cpu", TENANT),
+        )
+        for worker in workers:
+            inv = worker.inventory
+            db.execute(
+                "INSERT INTO moleculeflow.worker_slots "
+                "(slot_id, worker_id, pool, credential_sha256, cpu_millicores, "
+                "memory_bytes, runtime_sha256) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    inv["slot_id"],
+                    inv["worker_id"],
+                    inv["pool"],
+                    sha256(worker.token.encode()).digest(),
+                    RESOURCES["cpu_millicores"],
+                    RESOURCES["memory_bytes"],
+                    inv["runtime_sha256"],
+                ),
+            )
+            db.execute(
+                "INSERT INTO moleculeflow.worker_models VALUES (%s, %s)",
+                (inv["worker_id"], MODEL),
+            )
+    settings = seeded.settings.model_copy(
+        update={"worker_database_dsn": SecretStr(worker_dsn)}
+    )
+    return Scenario(seeded, settings, workers)
+
+
+def session(response: httpx.Response) -> dict[str, Any]:
+    assert response.status_code == 200, response.text
+    value: dict[str, Any] = response.json()
+    check_schema("WorkerSession", value)
+    return value
+
+
+def claim_body(identity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **{
+            key: identity[key]
+            for key in ("worker_session_id", "worker_epoch", "slot_id")
+        },
+        "request_id": str(uuid4()),
+        "max_jobs": 1,
+    }
+
+
+def claim(client: httpx.Client, worker: Worker, body: dict[str, Any]) -> httpx.Response:
+    return client.post(CLAIM, headers=worker.auth, json=body)
+
+
+def grants(response: httpx.Response) -> list[dict[str, Any]]:
+    assert response.status_code == 200, response.text
+    check_schema("ClaimResponse", response.json())
+    value: list[dict[str, Any]] = response.json()["grants"]
+    return value
+
+
+def enqueue(
+    client: httpx.Client,
+    scenario: Scenario,
+    *,
+    key: str = "job",
+    tenant_token: str = TOKEN,
+    **changes: Any,
+) -> str:
+    response = submit(client, scenario.seeded, key, tenant_token, **changes)
+    assert response.status_code == 201, response.text
+    return str(response.json()["job_id"])
+
+
+def test_t201_worker_routes_require_worker_credential() -> None:
+    with TestClient(create_app(Settings())) as client:
+        for path in (REGISTER, CLAIM):
+            error(client.post(path, json={}), 401, "UNAUTHENTICATED")
+
+
+def test_t201_two_worker_processes_race_for_one_job(scenario: Scenario) -> None:
+    with api_process(scenario.settings) as client:
+        bodies = [claim_body(session(w.register(client))) for w in scenario.workers]
+        job = enqueue(client, scenario)
+        program = (
+            "import json,sys,httpx; x=json.loads(sys.stdin.readline()); "
+            "print('ready',flush=True); sys.stdin.readline(); "
+            "r=httpx.post(x[0],headers=x[1],json=x[2],timeout=8); "
+            "print(json.dumps([r.status_code,r.json()]))"
+        )
+        children = []
+        try:
+            for worker, body in zip(scenario.workers, bodies, strict=True):
+                child = subprocess.Popen(
+                    [sys.executable, "-c", program],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                )
+                children.append(child)
+                assert child.stdin and child.stdout
+                child.stdin.write(
+                    json.dumps([str(client.base_url.join(CLAIM)), worker.auth, body])
+                    + "\n"
+                )
+                child.stdin.flush()
+            for child in children:
+                assert child.stdout and child.stdout.readline().strip() == "ready"
+            # Force both HTTP requests into PostgreSQL before releasing the quota row.
+            with (
+                psycopg.connect(scenario.seeded.admin, connect_timeout=3) as holder,
+                psycopg.connect(
+                    scenario.seeded.admin, connect_timeout=3, autocommit=True
+                ) as observer,
+            ):
+                holder.execute(
+                    "SELECT id FROM moleculeflow.tenants WHERE id=%s FOR NO KEY UPDATE",
+                    (TENANT,),
+                )
+                for child in children:
+                    assert child.stdin
+                    child.stdin.write("go\n")
+                    child.stdin.flush()
+                deadline = monotonic() + 3.5
+                blocked: list[tuple[Any, ...]] = []
+                while monotonic() < deadline:
+                    blocked = observer.execute(
+                        "SELECT pid FROM pg_stat_activity "
+                        "WHERE datname=current_database() "
+                        "AND query LIKE 'SELECT id FROM moleculeflow.lock_tenant%' "
+                        "AND wait_event_type='Lock'"
+                    ).fetchall()
+                    if len(blocked) == 2:
+                        break
+                    sleep(0.02)
+                assert len(blocked) == 2, blocked
+            responses = []
+            for child in children:
+                output, _ = child.communicate(timeout=12)
+                assert child.returncode == 0
+                status, value = json.loads(output)
+                responses.append(httpx.Response(status, json=value))
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
+        assigned = [g for response in responses for g in grants(response)]
+        assert len(assigned) == 1
+        grant = assigned[0]
+        assert grant["job_id"] == job and grant["disposition"] == "ACTIVE"
+        assert grant["fence"] == grant["occupant_generation"] == "1"
+        assert (
+            sha256(rfc8785.dumps(grant["manifest"])).hexdigest()
+            == grant["manifest_sha256"]
+        )
+        assert scenario.counts() == (1, 2, 1, 1)
+        assert scenario.read(
+            "SELECT j.state, j.fence, j.attempt_count, j.current_attempt_id::text, "
+            "a.job_id::text, a.fence, a.manifest_sha256, "
+            "a.lease_expires_at > clock_timestamp(), s.occupant_attempt_id::text "
+            "FROM moleculeflow.jobs j JOIN moleculeflow.attempts a "
+            "ON a.id=j.current_attempt_id JOIN moleculeflow.worker_slots s "
+            "ON s.slot_id=a.slot_id"
+        ) == [
+            (
+                "RUNNING",
+                1,
+                1,
+                grant["attempt_id"],
+                job,
+                1,
+                grant["manifest_sha256"],
+                True,
+                grant["attempt_id"],
+            )
+        ]
+        assert scenario.read(
+            "SELECT event_seq, type, attempt_id::text FROM moleculeflow.events "
+            "ORDER BY event_seq"
+        ) == [(1, "JOB_ACCEPTED", None), (2, "ATTEMPT_CLAIMED", grant["attempt_id"])]
+        print(
+            f"worker PIDs {[child.pid for child in children]} raced job {job}; "
+            f"DB PIDs {[row[0] for row in blocked]}; "
+            f"one live attempt {grant['attempt_id']}, two committed receipts"
+        )
+
+
+def test_t201_lost_response_replays_after_restart(scenario: Scenario) -> None:
+    worker = scenario.workers[0]
+    with TestClient(create_app(scenario.settings)) as client:
+        registered = session(worker.register(client))
+        body = claim_body(registered)
+        empty = claim_body(registered)
+        assert grants(claim(client, worker, empty)) == []
+        job = enqueue(client, scenario)
+        assert grants(claim(client, worker, empty)) == []
+
+    app = create_app(scenario.settings)
+
+    async def drop_response(scope: Scope, receive: Receive, send: Send) -> None:
+        async def drop(message: Message) -> None:
+            if scope["type"] == "http" and message["type"] == "http.response.start":
+                assert message["status"] == 200
+                raise ConnectionResetError("discarded committed claim response")
+            await send(message)
+
+        await app(scope, receive, drop)
+
+    with TestClient(drop_response) as client, pytest.raises(ConnectionResetError):
+        claim(client, worker, body)
+    durable = (
+        "SELECT s.session_id::text, r.request_id::text, r.attempt_id::text, "
+        "a.manifest_bytes, a.lease_expires_at, a.occupant_generation "
+        "FROM moleculeflow.claim_receipts r JOIN moleculeflow.worker_sessions s "
+        "ON s.session_id = r.session_id "
+        "JOIN moleculeflow.attempts a ON a.id=r.attempt_id"
+    )
+    snapshot = scenario.read(durable)
+    assert len(snapshot) == 1 and snapshot[0][:2] == (
+        registered["worker_session_id"],
+        body["request_id"],
+    )
+    compose = compose_command()
+    subprocess.run([*compose, "restart", "postgres"], check=True, timeout=40)
+    subprocess.run(
+        [*compose, "up", "-d", "--wait", "--wait-timeout", "45", "postgres"],
+        check=True,
+        timeout=55,
+    )
+    port = compose_port()
+    updates = {}
+    for name in ("database_dsn", "artifact_database_dsn", "worker_database_dsn"):
+        updates[name] = SecretStr(
+            make_conninfo(
+                getattr(scenario.settings, name).get_secret_value(), port=port
+            )
+        )
+    settings = scenario.settings.model_copy(update=updates)
+    with TestClient(create_app(settings)) as client:
+        assert session(worker.register(client))["worker_session_id"] == snapshot[0][0]
+        replay = grants(claim(client, worker, body))
+        assert len(replay) == 1 and replay[0]["attempt_id"] == snapshot[0][2]
+        assert replay[0]["job_id"] == job and replay[0]["disposition"] == "ACTIVE"
+        assert rfc8785.dumps(replay[0]["manifest"]) == snapshot[0][3]
+        assert grants(claim(client, worker, empty)) == []
+    restarted = Scenario(
+        Seeded(
+            make_conninfo(scenario.seeded.admin, port=port),
+            settings,
+            scenario.seeded.root,
+            scenario.seeded.reconciler_dsn,
+        ),
+        settings,
+        scenario.workers,
+    )
+    assert restarted.read(durable) == snapshot
+    assert restarted.counts() == (1, 2, 1, 1)
+    print(
+        f"restart replay preserved session {snapshot[0][0]}, attempt {snapshot[0][2]} "
+        "and the empty receipt after connection closure"
+    )
+
+
+def test_t201_skip_locked_and_tenant_capacity(scenario: Scenario) -> None:
+    worker, second = scenario.workers
+    with TestClient(create_app(scenario.settings)) as client:
+        identity = session(worker.register(client))
+        second_identity = session(second.register(client))
+        first_job = enqueue(client, scenario, key="first")
+        second_job = enqueue(client, scenario, key="second")
+        with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as blocker:
+            blocker.execute(
+                "SELECT 1 FROM moleculeflow.jobs WHERE id=%s FOR UPDATE", (first_job,)
+            )
+            (selected,) = grants(claim(client, worker, claim_body(identity)))
+            assert selected["job_id"] == second_job
+        assert grants(claim(client, second, claim_body(second_identity))) == []
+    assert scenario.read(
+        "SELECT id::text, state FROM moleculeflow.jobs ORDER BY created_at"
+    ) == [(first_job, "QUEUED"), (second_job, "RUNNING")]
+    assert scenario.counts() == (1, 2, 1, 1)
+    print(f"SKIP LOCKED bypassed {first_job}; tenant capacity held it QUEUED")
+
+
+def test_t201_replay_is_revoked_by_fence_change_or_expiry(scenario: Scenario) -> None:
+    worker = scenario.workers[0]
+    with TestClient(create_app(scenario.settings)) as client:
+        identity = session(worker.register(client))
+        job = enqueue(client, scenario, max_runtime_seconds=30)
+        body = claim_body(identity)
+        (original,) = grants(claim(client, worker, body))
+        assert original["lease_expires_at"] == original["attempt_deadline_at"]
+        with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as db:
+            db.execute("UPDATE moleculeflow.jobs SET fence=2 WHERE id=%s", (job,))
+        assert grants(claim(client, worker, body)) == [
+            original | {"disposition": "REVOKED"}
+        ]
+        with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as db:
+            db.execute("UPDATE moleculeflow.jobs SET fence=1 WHERE id=%s", (job,))
+            db.execute(
+                "UPDATE moleculeflow.attempts "
+                "SET started_at=clock_timestamp()-interval '2s', "
+                "lease_expires_at=clock_timestamp()-interval '1s' WHERE id=%s",
+                (original["attempt_id"],),
+            )
+        (expired,) = grants(claim(client, worker, body))
+        assert expired["disposition"] == "REVOKED"
+        assert expired["attempt_id"] == original["attempt_id"]
+        error(claim(client, worker, claim_body(identity)), 409)
+        with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as db:
+            db.execute("UPDATE moleculeflow.worker_slots SET active=false")
+        error(claim(client, worker, body), 401)
+    assert scenario.counts() == (1, 1, 1, 1)
+    print("fence mismatch and DB-time expiry revoked replay; occupancy stayed reserved")
+
+
+def test_t201_replacement_quarantines_occupant_and_fences_old_boot(
+    scenario: Scenario,
+) -> None:
+    worker = scenario.workers[0]
+    with TestClient(create_app(scenario.settings)) as client:
+        original = session(worker.register(client))
+        enqueue(client, scenario)
+        body = claim_body(original)
+        (first,) = grants(claim(client, worker, body))
+        replacement_boot = str(uuid4())
+        replacement = session(worker.register(client, boot_id=replacement_boot))
+        assert replacement["worker_epoch"] == "2"
+        assert replacement["worker_session_id"] != original["worker_session_id"]
+        assert replacement["slot_state"] == "QUARANTINED"
+        assert (
+            session(worker.register(client))["worker_session_id"]
+            == original["worker_session_id"]
+        )
+        assert (
+            session(worker.register(client, boot_id=replacement_boot))[
+                "worker_session_id"
+            ]
+            == replacement["worker_session_id"]
+        )
+        (replay,) = grants(claim(client, worker, body))
+        assert replay == first | {"disposition": "REVOKED"}
+        error(claim(client, worker, claim_body(original)), 409, "STALE_LEASE")
+        error(
+            claim(client, worker, claim_body(replacement) | {"worker_epoch": "1"}),
+            409,
+            "STALE_LEASE",
+        )
+        error(
+            claim(
+                client,
+                worker,
+                claim_body(replacement) | {"request_id": body["request_id"]},
+            ),
+            409,
+        )
+        error(claim(client, worker, claim_body(replacement)), 409)
+    assert scenario.read(
+        "SELECT slot_state, occupant_generation, occupant_attempt_id::text, "
+        "worker_epoch "
+        "FROM moleculeflow.worker_slots WHERE slot_id=%s",
+        original["slot_id"],
+    ) == [("QUARANTINED", 1, first["attempt_id"], 2)]
+    assert scenario.counts() == (1, 1, 1, 1)
+    print("epoch 1 rejected for fresh work; epoch 2 preserved quarantined generation 1")
+
+
+def test_t201_authorization_and_pool_isolation(scenario: Scenario) -> None:
+    worker, other = scenario.workers
+    with TestClient(create_app(scenario.settings)) as client:
+        error(
+            client.post(
+                REGISTER,
+                headers={"Authorization": f"Bearer {TOKEN}"},
+                json=worker.inventory,
+            ),
+            401,
+        )
+        error(worker.register(client, worker_id=other.inventory["worker_id"]), 403)
+        error(worker.register(client, slot_id=other.inventory["slot_id"]), 403)
+        error(worker.register(client, pool="other-pool"), 403)
+        error(worker.register(client, model_version_ids=[str(uuid4())]), 403)
+        error(worker.register(client, runtime_sha256="d" * 64), 403)
+        error(
+            worker.register(
+                client, reported_resources=RESOURCES | {"cpu_millicores": 1001}
+            ),
+            403,
+        )
+        error(
+            worker.register(client, reported_resources=RESOURCES | {"gpu_count": 1}),
+            403,
+        )
+        current = session(worker.register(client))
+        session(other.register(client))
+        body = claim_body(current)
+        error(claim(client, other, body), 403)
+        error(
+            claim(client, worker, body | {"slot_id": other.inventory["slot_id"]}), 403
+        )
+        error(claim(client, worker, body | {"tenant_id": str(TENANT)}), 422)
+        error(
+            worker.register(
+                client, reported_resources=RESOURCES | {"cpu_millicores": 900}
+            ),
+            409,
+            "IDEMPOTENCY_CONFLICT",
+        )
+        other_input = scenario.seeded.artifact(uuid4(), OTHER)
+        job = enqueue(client, scenario, tenant_token=OTHER_TOKEN, inputs=[other_input])
+        assert grants(claim(client, worker, body)) == []
+        error(client.get(f"/v1/jobs/{job}", headers=worker.auth), 401)
+    assert scenario.read(
+        "SELECT state, fence, current_attempt_id FROM moleculeflow.jobs WHERE id=%s",
+        job,
+    ) == [("QUEUED", 0, None)]
+    assert scenario.counts() == (0, 1, 0, 0)
+
+
+def test_t201_same_request_race_and_receipt_failure_rollback(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = scenario.workers[0]
+    original_insert = claims.record_receipt
+
+    async def fail_after_receipt(
+        cursor: Cursor,
+        worker_id: UUID,
+        session_id: UUID,
+        request_id: UUID,
+        max_jobs: int,
+        attempt_id: UUID | None,
+    ) -> None:
+        assert attempt_id is not None
+        await original_insert(
+            cursor, worker_id, session_id, request_id, max_jobs, attempt_id
+        )
+        # The database aborts after it has seen the real transition and receipt.
+        await cursor.execute("SELECT 1/0")
+
+    with TestClient(create_app(scenario.settings)) as client:
+        body = claim_body(session(worker.register(client)))
+        job = enqueue(client, scenario)
+        with monkeypatch.context() as patch:
+            patch.setattr(claims, "record_receipt", fail_after_receipt)
+            error(claim(client, worker, body), 503)
+        assert scenario.counts() == (0, 0, 0, 0)
+        assert scenario.read(
+            "SELECT state, fence, current_attempt_id, attempt_count "
+            "FROM moleculeflow.jobs WHERE id=%s",
+            job,
+        ) == [("QUEUED", 0, None, 0)]
+        assert scenario.read(
+            "SELECT slot_state, occupant_generation FROM moleculeflow.worker_slots "
+            "WHERE slot_id=%s",
+            body["slot_id"],
+        ) == [("IDLE", 0)]
+        barrier = Barrier(2)
+
+        def poll() -> httpx.Response:
+            barrier.wait(timeout=5)
+            return claim(client, worker, body)
+
+        with ThreadPoolExecutor(max_workers=2) as threads:
+            one, two = threads.submit(poll), threads.submit(poll)
+            first, second = (
+                grants(one.result(timeout=10)),
+                grants(two.result(timeout=10)),
+            )
+        assert len(first) == 1 and first == second
+        assert first[0]["job_id"] == job
+        error(
+            claim(client, worker, body | {"max_jobs": 2}), 409, "IDEMPOTENCY_CONFLICT"
+        )
+        assert scenario.counts() == (1, 1, 1, 1)
+    print(
+        "injected SQL failure after receipt rolled back all writes; "
+        "two retries shared one receipt"
+    )
+
+
+def test_t201_epoch_fence_and_generation_exhaustion(scenario: Scenario) -> None:
+    worker, other = scenario.workers
+    with TestClient(create_app(scenario.settings)) as client:
+        identity = session(worker.register(client))
+        current = session(other.register(client))
+        job = enqueue(client, scenario)
+        body = claim_body(identity)
+        with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as db:
+            db.execute(
+                "UPDATE moleculeflow.jobs SET fence=%s WHERE id=%s", (BIGINT_MAX, job)
+            )
+        error(claim(client, worker, body), 409)
+        with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as db:
+            db.execute("UPDATE moleculeflow.jobs SET fence=0 WHERE id=%s", (job,))
+            db.execute(
+                "UPDATE moleculeflow.worker_slots "
+                "SET occupant_generation=%s WHERE slot_id=%s",
+                (BIGINT_MAX, current["slot_id"]),
+            )
+            db.execute(
+                "UPDATE moleculeflow.worker_sessions "
+                "SET worker_epoch=%s WHERE session_id=%s",
+                (BIGINT_MAX, identity["worker_session_id"]),
+            )
+            db.execute(
+                "UPDATE moleculeflow.worker_slots SET worker_epoch=%s WHERE slot_id=%s",
+                (BIGINT_MAX, identity["slot_id"]),
+            )
+        error(claim(client, other, claim_body(current)), 409)
+        error(worker.register(client, boot_id=str(uuid4())), 409)
+        error(claim(client, worker, body | {"worker_epoch": str(BIGINT_MAX + 1)}), 422)
+    assert scenario.counts() == (0, 0, 0, 0)
+    assert scenario.read(
+        "SELECT state, fence FROM moleculeflow.jobs WHERE id=%s", job
+    ) == [("QUEUED", 0)]
+
+
+def test_t201_upgrade_preserves_003_and_rolls_back_004_failure(
+    database: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin, _ = database
+    ledger_sql = (
+        "SELECT version, checksum_sha256, applied_at "
+        "FROM moleculeflow_meta.schema_migrations ORDER BY version"
+    )
+    with psycopg.connect(admin, connect_timeout=3) as db:
+        db.execute("SET LOCAL search_path = pg_catalog")
+        paths = sorted(Path("migrations").glob("00[0-3]_*.sql"))
+        assert len(paths) == 4
+        for version, path in enumerate(paths):
+            contents = path.read_bytes()
+            db.execute(contents.decode())
+            db.execute(
+                "INSERT INTO moleculeflow_meta.schema_migrations "
+                "(version, checksum_sha256) VALUES (%s,%s)",
+                (version, sha256(contents).hexdigest()),
+            )
+        before = db.execute(ledger_sql).fetchall()
+        db.commit()
+        original = migrations._execute_worker_claims
+
+        def fail_after_ddl(
+            connection: psycopg.Connection[tuple[object, ...]], script: str
+        ) -> None:
+            original(connection, script)
+            connection.execute("SELECT 1/0")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(migrations, "_execute_worker_claims", fail_after_ddl)
+            with pytest.raises(psycopg.errors.DivisionByZero):
+                migrations.migrate(db)
+        assert db.execute(ledger_sql).fetchall() == before
+        assert db.execute("SELECT to_regclass('moleculeflow.attempts')").fetchone() == (
+            None,
+        )
+        db.commit()
+        assert migrations.migrate(db)
+        assert not migrations.migrate(db)
+        after = db.execute(ledger_sql).fetchall()
+        assert after[:4] == before
+        assert [row[:2] for row in after] == migrations.SUPPORTED
+        print(
+            "004 DDL failure preserved the 003 ledger; retry applied 004 exactly once"
+        )

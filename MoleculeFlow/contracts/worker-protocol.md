@@ -1,10 +1,15 @@
 # Worker wire protocol v1
 
-Status: proposed contract; no implementation exists. [OpenAPI](openapi.yaml) defines payloads; [normative lifecycle protocol](../docs/reliability/protocol.md) defines transaction authority. JSON Schema validation is necessary but does not establish authorization, compatibility, immutability, or lifecycle validity.
+T201 implements registration and single-job claiming. [OpenAPI](openapi.yaml) defines payloads; [normative lifecycle protocol](../docs/reliability/protocol.md) defines transaction authority. JSON Schema validation is necessary but does not establish authorization, compatibility, immutability, or lifecycle validity.
 
 ## Identity and trust
 
 The operator provisions a physical `slot_id`, stable `worker_id`, allowed model versions, pool, resource ceilings and a distinct worker bearer credential. Workers cannot create their own authoritative GPU capacity. Registration supplies a random `boot_id`; exact repeats return the same session. A fresh boot increments a persistent worker epoch and generates a fresh session UUID. Epochs and job fencing tokens are decimal strings on the wire to prevent JavaScript precision loss; storage remains signed BIGINT bounded at 9223372036854775807. Exhaustion fails closed.
+
+T201 checks registered model versions, reported resources and runtime digest
+against operator inventory. A repeated boot with a changed profile conflicts.
+An authorized exact replay of a replaced boot returns its historical session
+and the current slot state. The latest session retains authority.
 
 A worker identity is not a tenant user. Its credential may fetch only input artifacts for its active grants, upload attempt-scoped outputs, and operate its approved slot. It cannot list tenant jobs, cancel user jobs, read another worker's output or access PostgreSQL. Registration never releases an unresolved prior physical occupant. Authenticated expired sessions may replay an already-published identical result, but may not create or mutate results. Revoked credentials cannot replay.
 
@@ -19,6 +24,15 @@ A worker identity is not a tenant user. Its credential may fetch only input arti
 7. After failure, cancellation or successful publication, verify child termination and device cleanup. Send a cleanup attestation for the exact occupant generation. Only then can a slot be IDLE. Lease expiry quarantines it. Fencing metadata does not terminate CUDA work.
 
 `occupant_generation` is the slot's durable monotonically increasing generation assigned at cohort reservation. It is distinct from each job fence and worker epoch; the claim response carries it. Cleanup authority is server-bound to this generation. For new-boot cleanup, the operator must approve a supervisor recovery policy or perform an operator repair; accepting arbitrary previous generations is forbidden.
+
+T201 binds each receipt to its worker, original session and `max_jobs` value.
+The same worker cannot reuse a request ID in another session. A replaced
+session can retrieve its own existing receipt while its credential and
+tenant-pool access remain authorized. A nonterminal grant from that session
+is REVOKED. The original execution manifest is immutable and its RFC 8785
+digest differs in scope from the submission digest. The M2
+`batch_compatibility_key` identifies a singleton cohort by the RFC 8785
+digest of the object containing only `job_id`.
 
 ## Artifact transfer and result publication
 

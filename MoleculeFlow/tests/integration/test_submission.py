@@ -2760,6 +2760,10 @@ def api_process(
         environment["MOLECULEFLOW_ARTIFACT_DATABASE_DSN"] = (
             settings.artifact_database_dsn.get_secret_value()
         )
+    if settings.worker_database_dsn is not None:
+        environment["MOLECULEFLOW_WORKER_DATABASE_DSN"] = (
+            settings.worker_database_dsn.get_secret_value()
+        )
     if settings.cursor_key is not None:
         environment["MOLECULEFLOW_CURSOR_KEY"] = settings.cursor_key.get_secret_value()
     for field in (
@@ -2774,7 +2778,11 @@ def api_process(
         if source := os.environ.get("PGPASSFILE"):
             roles = {
                 conninfo_to_dict(dsn.get_secret_value()).get("user")
-                for dsn in (settings.database_dsn, settings.artifact_database_dsn)
+                for dsn in (
+                    settings.database_dsn,
+                    settings.artifact_database_dsn,
+                    settings.worker_database_dsn,
+                )
                 if dsn is not None
             }
             for entry in Path(source).read_text().splitlines(keepends=True):

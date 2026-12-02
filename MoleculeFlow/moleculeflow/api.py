@@ -18,8 +18,9 @@ from moleculeflow.settings import Settings
 from src.moleculeflow.api.artifacts import artifact_router
 from src.moleculeflow.api.jobs import job_router
 from src.moleculeflow.api.lifecycle import lifecycle_router
+from src.moleculeflow.api.workers import worker_router
 from src.moleculeflow.artifacts import local
-from src.moleculeflow.db import artifacts
+from src.moleculeflow.db import artifacts, claims, transitions
 from src.moleculeflow.db.submission import Pool
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (psycopg.ProgrammingError, UnicodeError):
             configuration_error = "database configuration invalid"
     artifact_pool: Pool | None = None
+    worker_pool: Pool | None = None
     workers = local.FileWorkers(config.upload_streams + config.download_streams + 1)
     readiness = asyncio.BoundedSemaphore(1)
     if config.artifact_database_dsn is not None:
@@ -66,6 +68,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             artifact_pool = database_pool(config.artifact_database_dsn)
         except (psycopg.ProgrammingError, UnicodeError):
             logger.info("Artifact database configuration invalid")
+    if config.worker_database_dsn is not None:
+        try:
+            worker_pool = database_pool(config.worker_database_dsn)
+        except (psycopg.ProgrammingError, UnicodeError):
+            logger.info("Worker database configuration invalid")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -74,6 +81,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await stack.enter_async_context(pool)
             if artifact_pool is not None:
                 await stack.enter_async_context(artifact_pool)
+            if worker_pool is not None:
+                await stack.enter_async_context(worker_pool)
             await stack.enter_async_context(workers)
             yield
 
@@ -81,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(job_router(config, pool))
     app.include_router(lifecycle_router(config, pool))
     app.include_router(artifact_router(config, artifact_pool, workers))
+    app.include_router(worker_router(config, worker_pool))
 
     @app.get("/healthz", operation_id="health")
     async def health() -> dict[str, str]:
@@ -130,6 +140,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         )
                     async with artifacts.transaction(artifact_pool) as cursor:
                         await artifacts.check_policy(cursor, config)
+                if config.worker_database_dsn is not None:
+                    if worker_pool is None:
+                        raise migrations.MigrationError("worker configuration invalid")
+                    async with transitions.transaction(worker_pool) as cursor:
+                        await claims.require_worker_connection(cursor)
         except migrations.MigrationError as error:
             logger.info("Readiness rejected: %s", error)
         except (OSError, PoolTimeout, TooManyRequests, psycopg.Error) as error:

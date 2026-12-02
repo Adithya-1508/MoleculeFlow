@@ -14,11 +14,13 @@ BOOTSTRAP_PATH = Path(__file__).resolve().parents[1] / "migrations/000_bootstrap
 LIFECYCLE_PATH = BOOTSTRAP_PATH.with_name("001_lifecycle.sql")
 INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
 JOB_QUERIES_PATH = BOOTSTRAP_PATH.with_name("003_job_queries.sql")
+WORKER_CLAIMS_PATH = BOOTSTRAP_PATH.with_name("004_worker_claims.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
     (2, "ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3"),
     (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
+    (4, "1043afef7b24f873c4dbed94e11314f566a2c22e7343327a079898185cd24148"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -56,7 +58,7 @@ HAS_UNTRACKED_OBJECTS = sql.SQL("""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
-    ORDER BY version LIMIT 5
+    ORDER BY version LIMIT 6
 """
 HAS_LIFECYCLE = "SELECT to_regnamespace('moleculeflow') IS NOT NULL"
 READ_LIFECYCLE = """
@@ -110,6 +112,98 @@ INPUT_UPLOADS_STRUCTURE = (
 JOB_QUERIES_STRUCTURE = (
     "b7265db9062cd53c5406b71cd8d2242800dc8406f50bc40b90e33336a1a8b20d"
 )
+WORKER_CLAIMS_STRUCTURE = (
+    "0aeac3dfa2c5ac1f59486c0434d551f796b14753513a4e3b5fdbaac9a6dc950d"
+)
+READ_WORKER_PRIVILEGES = """
+    WITH worker AS (
+        SELECT oid FROM pg_roles WHERE rolname = 'moleculeflow_worker_api'
+          AND NOT (rolsuper OR rolcreaterole OR rolcreatedb
+                   OR rolreplication OR rolbypassrls)
+    ), app AS (
+        SELECT oid, nspacl FROM pg_namespace WHERE nspname = 'moleculeflow'
+    ), meta AS (
+        SELECT oid, nspacl FROM pg_namespace WHERE nspname = 'moleculeflow_meta'
+    ), routines AS (
+        SELECT p.*, p.proname IN ('register_worker', 'claim_worker') AS exposed
+        FROM pg_proc p JOIN app n ON n.oid = p.pronamespace
+        WHERE p.proname IN ('register_worker', 'claim_worker', 'worker_guard',
+            'worker_time', 'worker_resources_fit', 'worker_manifest_json',
+            'worker_claim_response')
+    ), app_tables AS (
+        SELECT c.* FROM pg_class c JOIN app n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+    )
+    SELECT w.oid <> j.relowner
+        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = w.oid)
+        AND NOT EXISTS (
+            SELECT FROM pg_roles login JOIN pg_roles target
+              ON target.oid = login.oid OR pg_has_role(login.oid, target.oid, 'SET')
+            WHERE login.rolcanlogin AND NOT login.rolsuper AND NOT target.rolsuper
+              AND login.oid NOT IN (j.relowner, w.oid)
+              AND (pg_has_role(target.oid, w.oid, 'USAGE')
+                   OR pg_has_role(target.oid, j.relowner, 'USAGE'))
+        )
+        AND has_schema_privilege(w.oid, n.oid, 'USAGE')
+        AND has_schema_privilege(w.oid, m.oid, 'USAGE')
+        AND NOT has_schema_privilege(w.oid, n.oid, 'CREATE,USAGE WITH GRANT OPTION')
+        AND NOT has_schema_privilege(w.oid, m.oid, 'CREATE,USAGE WITH GRANT OPTION')
+        AND NOT EXISTS (
+            SELECT FROM aclexplode(n.nspacl || m.nspacl) a WHERE a.grantee = 0
+        )
+        AND has_table_privilege(w.oid, l.oid, 'SELECT')
+        AND NOT has_table_privilege(w.oid, l.oid,
+            'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+        AND NOT has_table_privilege(w.oid, l.oid, 'SELECT WITH GRANT OPTION')
+        AND NOT has_any_column_privilege(w.oid, l.oid,
+            'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
+        AND NOT EXISTS (SELECT FROM aclexplode(l.relacl) a WHERE a.grantee = 0)
+        AND NOT EXISTS (
+            SELECT FROM app_tables c WHERE
+                CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(w.oid, c.oid,
+                    'SELECT,USAGE,UPDATE')
+                ELSE has_table_privilege(w.oid, c.oid,
+                        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                    OR has_any_column_privilege(w.oid, c.oid,
+                        'SELECT,INSERT,UPDATE,REFERENCES') END
+        )
+        AND NOT EXISTS (
+            SELECT FROM app_tables c
+            WHERE c.relname IN ('worker_slots', 'worker_sessions',
+                'worker_pool_tenants', 'worker_models', 'attempts',
+                'claim_receipts', 'claim_receipt_budget')
+              AND (c.relowner <> j.relowner OR EXISTS (
+                  SELECT FROM aclexplode(c.relacl) a WHERE a.grantee <> c.relowner
+              ) OR EXISTS (
+                  SELECT FROM pg_attribute att, LATERAL aclexplode(att.attacl) a
+                  WHERE att.attrelid = c.oid AND a.grantee <> c.relowner
+              ))
+        )
+        AND (SELECT count(*) = 7 AND bool_and(
+            p.proowner = j.relowner
+            AND p.prosecdef = p.exposed
+            AND p.proconfig = ARRAY['search_path=pg_catalog']
+            AND (SELECT count(*) = CASE WHEN p.exposed THEN 2 ELSE 1 END
+                 AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
+                 AND count(*) FILTER (WHERE a.grantee = w.oid) = p.exposed::integer
+                 AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
+                              AND NOT a.is_grantable)
+                 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a)
+        ) FROM routines p)
+        AND NOT EXISTS (
+            SELECT FROM pg_proc p WHERE p.pronamespace IN (n.oid, m.oid)
+              AND has_function_privilege(w.oid, p.oid, 'EXECUTE')
+                    <> (p.oid IN (SELECT r.oid FROM routines r WHERE r.exposed))
+        )
+        AND NOT EXISTS (
+            SELECT FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) a
+            WHERE d.defaclrole = j.relowner AND d.defaclnamespace IN (0, n.oid, m.oid)
+              AND d.defaclobjtype IN ('r', 'f', 'S', 'n') AND a.grantee <> d.defaclrole
+        )
+    FROM worker w CROSS JOIN app n CROSS JOIN meta m
+    JOIN app_tables j ON j.relname = 'jobs'
+    JOIN pg_class l ON l.relnamespace = m.oid AND l.relname = 'schema_migrations'
+"""
 READ_JOB_QUERY_PRIVILEGES = """
     SELECT p.proowner = j.relowner AND p.proowner = e.relowner
         AND p.proowner = k.relowner
@@ -229,6 +323,12 @@ def _execute_job_queries(
     connection.execute(script)
 
 
+def _execute_worker_claims(
+    connection: psycopg.Connection[tuple[object, ...]], script: str
+) -> None:
+    connection.execute(script)
+
+
 def validate_structure(structure: tuple[object, ...] | None) -> None:
     if structure != EXPECTED_STRUCTURE:
         raise MigrationError("migration ledger missing or schema mismatch")
@@ -247,9 +347,12 @@ def validate_history(
 
 
 def validate_lifecycle(structure: tuple[object, ...] | None, version: int) -> None:
-    expected = (LIFECYCLE_STRUCTURE, INPUT_UPLOADS_STRUCTURE, JOB_QUERIES_STRUCTURE)[
-        version - 1
-    ]
+    expected = (
+        LIFECYCLE_STRUCTURE,
+        INPUT_UPLOADS_STRUCTURE,
+        JOB_QUERIES_STRUCTURE,
+        WORKER_CLAIMS_STRUCTURE,
+    )[version - 1]
     if structure != (expected,):
         raise MigrationError("lifecycle schema missing or schema mismatch")
 
@@ -257,6 +360,11 @@ def validate_lifecycle(structure: tuple[object, ...] | None, version: int) -> No
 def validate_job_query_privileges(privileges: tuple[object, ...] | None) -> None:
     if privileges != (True,):
         raise MigrationError("job query privileges differ from the supported schema")
+
+
+def validate_worker_privileges(privileges: tuple[object, ...] | None) -> None:
+    if privileges != (True,):
+        raise MigrationError("worker privileges differ from the supported schema")
 
 
 async def validate_current(
@@ -274,6 +382,8 @@ async def validate_current(
     validate_lifecycle(await lifecycle.fetchone(), SUPPORTED[-1][0])
     privileges = await connection.execute(READ_JOB_QUERY_PRIVILEGES)
     validate_job_query_privileges(await privileges.fetchone())
+    worker_privileges = await connection.execute(READ_WORKER_PRIVILEGES)
+    validate_worker_privileges(await worker_privileges.fetchone())
 
 
 def _has_untracked_objects(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
@@ -294,7 +404,13 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
     """Advance one validated migration at a time, reacquiring the lock after commit."""
     scripts = []
     for path, (_, digest) in zip(
-        (BOOTSTRAP_PATH, LIFECYCLE_PATH, INPUT_UPLOADS_PATH, JOB_QUERIES_PATH),
+        (
+            BOOTSTRAP_PATH,
+            LIFECYCLE_PATH,
+            INPUT_UPLOADS_PATH,
+            JOB_QUERIES_PATH,
+            WORKER_CLAIMS_PATH,
+        ),
         SUPPORTED,
         strict=True,
     ):
@@ -327,9 +443,13 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                     validate_lifecycle(
                         connection.execute(READ_LIFECYCLE).fetchone(), next_version - 1
                     )
-                if next_version == len(SUPPORTED):
+                if next_version > 3:
                     validate_job_query_privileges(
                         connection.execute(READ_JOB_QUERY_PRIVILEGES).fetchone()
+                    )
+                if next_version == len(SUPPORTED):
+                    validate_worker_privileges(
+                        connection.execute(READ_WORKER_PRIVILEGES).fetchone()
                     )
                     return applied
                 if next_version == 1:
@@ -340,8 +460,10 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                     _execute_lifecycle(connection, scripts[1])
                 elif next_version == 2:
                     _execute_input_uploads(connection, scripts[2])
-                else:
+                elif next_version == 3:
                     _execute_job_queries(connection, scripts[3])
+                else:
+                    _execute_worker_claims(connection, scripts[4])
                 version, digest = SUPPORTED[next_version]
                 validate_lifecycle(
                     connection.execute(READ_LIFECYCLE).fetchone(), version
@@ -349,6 +471,10 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                 if version == 3:
                     validate_job_query_privileges(
                         connection.execute(READ_JOB_QUERY_PRIVILEGES).fetchone()
+                    )
+                if version == 4:
+                    validate_worker_privileges(
+                        connection.execute(READ_WORKER_PRIVILEGES).fetchone()
                     )
             else:
                 if _has_untracked_objects(connection):
@@ -396,7 +522,7 @@ def main() -> int:
         )
         return 1
     print(
-        "Migrations through 003 applied." if applied else "Migrations already applied."
+        "Migrations through 004 applied." if applied else "Migrations already applied."
     )
     return 0
 

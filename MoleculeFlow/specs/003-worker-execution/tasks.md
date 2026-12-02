@@ -12,7 +12,7 @@ Review endpoint scope, invariants and acceptance fixtures. Add failing acceptanc
 
 ## Phase 3: User Story 1
 
-- [ ] T201 [US1] Register and claim in src/moleculeflow/api/workers.py, src/moleculeflow/db/claims.py, migrations/002_attempts.sql. Prerequisites: M1 and reviewed feature contracts. Use server-authorized pool, registration epoch, short SKIP LOCKED claim transaction and receipt.
+- [ ] T201 [US1] Register and claim in src/moleculeflow/api/workers.py, src/moleculeflow/db/claims.py, migrations/004_worker_claims.sql. Prerequisites: M1 and reviewed feature contracts. Use server-authorized pool, registration epoch, short SKIP LOCKED claim transaction and receipt.
   - Acceptance: Given two workers polling a single queued job, when they race, then exactly one live grant exists.
   - Required test: TEST-M2-01. Replay a lost claim response without assigning new work. A replaced boot cannot mutate current jobs.
   - Completion evidence: Retain two-process claims, replay and epoch rejection transcripts.

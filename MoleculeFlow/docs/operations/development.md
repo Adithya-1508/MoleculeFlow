@@ -445,6 +445,13 @@ The owner runs the migrator through 004. Configure
 `MOLECULEFLOW_WORKER_DATABASE_DSN` only in the API process. Supervisors use
 worker bearer credentials and have no PostgreSQL login.
 
+The API login can read the migration ledger and execute the two guarded
+worker routines, `register_worker` and `claim_worker`. The migration owner
+owns those routines and the authority tables. Keep that owner credential
+outside runtime services. A database carrying the original unmerged 004
+checksum needs a matching validated 003 database and artifact snapshot for
+upgrade, or recreation when the database is disposable.
+
 The operator provisions one `moleculeflow.worker_slots` row per assigned
 physical slot with a stable worker UUID, pool, runtime SHA-256, CPU and memory
 ceilings, and the SHA-256 bytes of an independently generated worker bearer
@@ -459,9 +466,17 @@ Generate a random boot UUID on each new supervisor boot. A response-loss retry
 uses that same boot UUID and profile. A claim retry uses the same session,
 epoch, slot, request UUID and `max_jobs`. A new poll generates a new request UUID.
 The worker API retains receipts, including empty receipts, for the lifetime of
-the T201 database. Resetting a supervisor or letting its lease expire preserves
-the physical reservation. Resolve a stranded slot with verified operator
-isolation under the [worker protocol](../../contracts/worker-protocol.md).
+the T201 database. The database-wide `claim_receipt_budget` starts at 100,000
+receipts and the owner can set `max_receipts` up to 1,000,000 based on available
+storage. At capacity, fresh requests receive `503 CAPACITY_UNAVAILABLE` with
+`Retry-After`. Existing receipts remain replayable. Monitor `used` and
+`max_receipts` as the operator and retain both the counter and receipts in
+backups. Resetting the counter or deleting receipts requires an approved
+retention design that preserves request-ID rejection.
+
+Resetting a supervisor or letting its lease expire preserves the physical
+reservation. Resolve a stranded slot with verified operator isolation under
+the [worker protocol](../../contracts/worker-protocol.md).
 
 For an application rollback across 004, stop traffic and use the matching 003
 database and artifact snapshot. Fence pre-restore workers and reconcile

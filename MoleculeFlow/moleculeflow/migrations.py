@@ -20,7 +20,7 @@ SUPPORTED = [
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
     (2, "ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3"),
     (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
-    (4, "e63f28744c6e5d290f1ef8f2ade4d2ac5be8abb7e394e4a1b2b8cb6b14190770"),
+    (4, "1043afef7b24f873c4dbed94e11314f566a2c22e7343327a079898185cd24148"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -113,54 +113,96 @@ JOB_QUERIES_STRUCTURE = (
     "b7265db9062cd53c5406b71cd8d2242800dc8406f50bc40b90e33336a1a8b20d"
 )
 WORKER_CLAIMS_STRUCTURE = (
-    "f309c9532646cff91bbb4f17461bd0522c99ba9eec2a15f3a9566f5c871a465e"
+    "0aeac3dfa2c5ac1f59486c0434d551f796b14753513a4e3b5fdbaac9a6dc950d"
 )
 READ_WORKER_PRIVILEGES = """
-    WITH app_schema AS (
-        SELECT oid FROM pg_namespace WHERE nspname = 'moleculeflow'
-    ), guarded AS (
-        SELECT p.* FROM pg_proc p JOIN app_schema n ON n.oid = p.pronamespace
-        WHERE p.proname IN (
-            'lock_claim_job', 'lock_claim_inputs', 'advance_worker_claim'
-        )
-    ), relations AS (
-        SELECT c.oid, c.relname, c.relowner FROM pg_class c
-        JOIN app_schema n ON n.oid = c.relnamespace
-    ), worker AS (
+    WITH worker AS (
         SELECT oid FROM pg_roles WHERE rolname = 'moleculeflow_worker_api'
           AND NOT (rolsuper OR rolcreaterole OR rolcreatedb
                    OR rolreplication OR rolbypassrls)
+    ), app AS (
+        SELECT oid, nspacl FROM pg_namespace WHERE nspname = 'moleculeflow'
+    ), meta AS (
+        SELECT oid, nspacl FROM pg_namespace WHERE nspname = 'moleculeflow_meta'
+    ), routines AS (
+        SELECT p.*, p.proname IN ('register_worker', 'claim_worker') AS exposed
+        FROM pg_proc p JOIN app n ON n.oid = p.pronamespace
+        WHERE p.proname IN ('register_worker', 'claim_worker', 'worker_guard',
+            'worker_time', 'worker_resources_fit', 'worker_manifest_json',
+            'worker_claim_response')
+    ), app_tables AS (
+        SELECT c.* FROM pg_class c JOIN app n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
     )
-    SELECT count(*) = 3 AND bool_and(
-        p.proowner = j.relowner
-        AND p.proowner <> w.oid
-        AND (
-            SELECT count(*) = 2
-                AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
-                AND count(*) FILTER (WHERE a.grantee = w.oid) = 1
-                AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
-                             AND NOT a.is_grantable)
-            FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-        )
+    SELECT w.oid <> j.relowner
+        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = w.oid)
         AND NOT EXISTS (
-            SELECT 1 FROM pg_roles login
-            JOIN pg_roles target
+            SELECT FROM pg_roles login JOIN pg_roles target
               ON target.oid = login.oid OR pg_has_role(login.oid, target.oid, 'SET')
             WHERE login.rolcanlogin AND NOT login.rolsuper AND NOT target.rolsuper
-              AND login.oid NOT IN (p.proowner, w.oid)
-              AND pg_has_role(target.oid, w.oid, 'USAGE')
+              AND login.oid NOT IN (j.relowner, w.oid)
+              AND (pg_has_role(target.oid, w.oid, 'USAGE')
+                   OR pg_has_role(target.oid, j.relowner, 'USAGE'))
         )
-        AND NOT has_any_column_privilege(w.oid, j.oid, 'UPDATE')
-        AND NOT has_any_column_privilege(w.oid, t.oid, 'UPDATE')
-        AND NOT has_column_privilege(w.oid, s.oid, 'credential_sha256', 'UPDATE')
-        AND NOT has_table_privilege(w.oid, r.oid, 'UPDATE,DELETE,TRUNCATE')
-        AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = w.oid)
-    )
-    FROM guarded p CROSS JOIN worker w
-    JOIN relations j ON j.relname = 'jobs'
-    JOIN relations t ON t.relname = 'tenants'
-    JOIN relations s ON s.relname = 'worker_slots'
-    JOIN relations r ON r.relname = 'claim_receipts'
+        AND has_schema_privilege(w.oid, n.oid, 'USAGE')
+        AND has_schema_privilege(w.oid, m.oid, 'USAGE')
+        AND NOT has_schema_privilege(w.oid, n.oid, 'CREATE,USAGE WITH GRANT OPTION')
+        AND NOT has_schema_privilege(w.oid, m.oid, 'CREATE,USAGE WITH GRANT OPTION')
+        AND NOT EXISTS (
+            SELECT FROM aclexplode(n.nspacl || m.nspacl) a WHERE a.grantee = 0
+        )
+        AND has_table_privilege(w.oid, l.oid, 'SELECT')
+        AND NOT has_table_privilege(w.oid, l.oid,
+            'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+        AND NOT has_table_privilege(w.oid, l.oid, 'SELECT WITH GRANT OPTION')
+        AND NOT has_any_column_privilege(w.oid, l.oid,
+            'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
+        AND NOT EXISTS (SELECT FROM aclexplode(l.relacl) a WHERE a.grantee = 0)
+        AND NOT EXISTS (
+            SELECT FROM app_tables c WHERE
+                CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(w.oid, c.oid,
+                    'SELECT,USAGE,UPDATE')
+                ELSE has_table_privilege(w.oid, c.oid,
+                        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                    OR has_any_column_privilege(w.oid, c.oid,
+                        'SELECT,INSERT,UPDATE,REFERENCES') END
+        )
+        AND NOT EXISTS (
+            SELECT FROM app_tables c
+            WHERE c.relname IN ('worker_slots', 'worker_sessions',
+                'worker_pool_tenants', 'worker_models', 'attempts',
+                'claim_receipts', 'claim_receipt_budget')
+              AND (c.relowner <> j.relowner OR EXISTS (
+                  SELECT FROM aclexplode(c.relacl) a WHERE a.grantee <> c.relowner
+              ) OR EXISTS (
+                  SELECT FROM pg_attribute att, LATERAL aclexplode(att.attacl) a
+                  WHERE att.attrelid = c.oid AND a.grantee <> c.relowner
+              ))
+        )
+        AND (SELECT count(*) = 7 AND bool_and(
+            p.proowner = j.relowner
+            AND p.prosecdef = p.exposed
+            AND p.proconfig = ARRAY['search_path=pg_catalog']
+            AND (SELECT count(*) = CASE WHEN p.exposed THEN 2 ELSE 1 END
+                 AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
+                 AND count(*) FILTER (WHERE a.grantee = w.oid) = p.exposed::integer
+                 AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
+                              AND NOT a.is_grantable)
+                 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a)
+        ) FROM routines p)
+        AND NOT EXISTS (
+            SELECT FROM pg_proc p WHERE p.pronamespace IN (n.oid, m.oid)
+              AND has_function_privilege(w.oid, p.oid, 'EXECUTE')
+                    <> (p.oid IN (SELECT r.oid FROM routines r WHERE r.exposed))
+        )
+        AND NOT EXISTS (
+            SELECT FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) a
+            WHERE d.defaclrole = j.relowner AND d.defaclnamespace IN (0, n.oid, m.oid)
+              AND d.defaclobjtype IN ('r', 'f', 'S', 'n') AND a.grantee <> d.defaclrole
+        )
+    FROM worker w CROSS JOIN app n CROSS JOIN meta m
+    JOIN app_tables j ON j.relname = 'jobs'
+    JOIN pg_class l ON l.relnamespace = m.oid AND l.relname = 'schema_migrations'
 """
 READ_JOB_QUERY_PRIVILEGES = """
     SELECT p.proowner = j.relowner AND p.proowner = e.relowner

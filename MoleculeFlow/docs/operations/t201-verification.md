@@ -1,8 +1,79 @@
 # T201 worker registration and durable claiming
 
-Verified against the T201 working tree based on remote `main` at
-`210f6cd5a0b51f0446a61259291a5f8cb2eb61bf`. This is evidence for independent
-review and owner approval of T201.
+Remote `main` base is `210f6cd5a0b51f0446a61259291a5f8cb2eb61bf`. The
+independent review examined `c9758585b429c474c064166505f94facc0b6a276`.
+The remediation below is evidence for independent re-review.
+
+## Review reproductions and remediation
+
+The failing-before run used the reviewed production tree with only the new
+tests added. `bash scripts/verify_postgres.sh -k t201_review_f` exited 1
+with eight failures. The pinned PostgreSQL engine was 17.12, Linux amd64,
+on Ubuntu 24.04 WSL2. The retained transcript is
+`.tmp/moleculeflow-t003-1796195647-604/pytest.txt` in the native verification
+copy.
+
+The reviewed worker login could update `current_session_id`, `worker_epoch`,
+`slot_state`, `occupant_generation`, and `occupant_attempt_id` directly. It
+could insert into `worker_sessions`, `attempts`, and `claim_receipts`. The
+revision removes those grants, all direct application table reads, and the
+old execute grants on the standalone lock and advancement routines.
+
+| Finding | Before | Revision and passing readback |
+| --- | --- | --- |
+| F1 | The real worker SQL login cleared a BUSY occupant. Direct session, attempt, and receipt inserts reached unique-constraint checks, demonstrating granted write authority. | Migration 004 grants only ledger SELECT, schema USAGE, and EXECUTE on `register_worker` and `claim_worker`. These routines authenticate the credential and validate worker, session, epoch, and slot under locks. PostgreSQL allocated the attempt, event, receipt, and slot atomically. Unauthorized DML and credential-hash reads returned insufficient privilege. Mismatched proofs and alternate isolation were rejected. An injected audit trigger failure and an injected SQL failure after receipt insertion each restored QUEUED, fence 0, empty slot, and zero attempts, receipts and successful claim events. |
+| F2 | With tenant A's oldest job locked, the endpoint returned an empty receipt while tenant B had eligible work. | `claim_worker` considers at most 64 candidates in availability order. A skipped candidate releases its subtransaction locks before the next tenant is considered. Tenant A remained QUEUED. The sole durable attempt and receipt belonged to tenant B. |
+| F3 | A worker observed waiting on the input row took an ACTIVE lease after the job crossed 24 hours. | The guarded routine samples PostgreSQL time after locking the tenant, slot, session, job, policy, inputs, and admission counter. The blocked job stayed QUEUED at fence 0 and its receipt remained empty on replay. |
+| F4 | Revoking SELECT on `jobs.manifest_bytes` left readiness at 200 and a claim at 503. | The guarded database operation reads the immutable manifest under owner privileges. The runtime login has no direct manifest SELECT dependency. Catalog validation checks the entire worker role contract, including grants on the ledger and routines, forbidden table and column privileges, public and default ACLs, role membership, owners, and safe routine search paths. The drift tests apply and remove one change at a time, including restoring readiness after each change. |
+| F5 | Both concurrent fresh polls succeeded at the simulated final receipt admission. | A database-wide counter is locked last and updated in the same transaction as the receipt. With one admission left, one poll persisted an empty receipt and the other returned 503. A filled budget preserves empty replay after 25 hours, preserves grant replay, and rejects same-worker reuse from a new boot. |
+
+The revised endpoints preserve the v1 wire schemas. Deleting receipts would allow old
+UUIDs to return as new requests. Permanent tombstones would still grow with
+polling. The bounded lifetime admission policy keeps every accepted receipt
+and returns backpressure for fresh requests at capacity. Sustained polling
+can exhaust the budget and pause fresh claims pending operator action.
+
+Revised migration 004 SQL SHA-256 is
+`1043afef7b24f873c4dbed94e11314f566a2c22e7343327a079898185cd24148`.
+The PostgreSQL 17.12 catalog fingerprint is
+`0aeac3dfa2c5ac1f59486c0434d551f796b14753513a4e3b5fdbaac9a6dc950d`.
+The actual catalog and ACL probe exited 0. Accepted versions 000–003 and
+`uv.lock` matched the base.
+
+### Remediation verification
+
+The Linux runs used CPython 3.12.13, uv 0.11.17, and Docker Desktop
+29.1.3 on WSL2. The PostgreSQL 17.12 image digest was
+`sha256:99d1a998c76487d3abb48b141505bda5dcf8089c0c4cd7be40f75de314fa32f0`.
+The database container used a one-CPU, 512 MiB, 64-PID limit with 20
+connections and 64 MB shared buffers.
+
+| Command | Exit | Result |
+| --- | ---: | --- |
+| `bash scripts/verify_postgres.sh -k t201_review_f` | 1 | Eight failing cases on the reviewed revision reproduced all five findings |
+| `bash scripts/verify_postgres.sh .tmp/t201_fingerprint.py` | 0 | One disposable catalog and exact ACL probe passed on the revised 004 |
+| `bash scripts/verify_postgres.sh -m m2 --tb=short` | 0 | 29 cases passed in 37.02 seconds during remediation |
+| `uv sync --locked --all-groups --no-python-downloads --python 3.12.13` | 0 | 54 installed locked packages checked |
+| `uv run --no-sync ruff check .` | 0 | Passed |
+| `uv run --no-sync ruff format --check moleculeflow scripts src tests` | 0 | 24 files already formatted |
+| `uv run --no-sync mypy` | 0 | Strict checks passed across 22 files |
+| `uv run --no-sync python scripts/validate_contracts.py` | 0 | Contract, example, link, traceability and upstream checks passed |
+| `bash .tmp/t201-full-harness.sh -v` | 0 | 222 passed, 3 opt-in Lefthook cases skipped, 1 inherited TestClient warning in 213.06 seconds |
+| `git diff --check` | 0 | Clean |
+
+The final full run repeated all 29 T201 cases, the M0/M1 suites, and the
+upgrade from 003. It confirmed rollback of revised 004, idempotent reruns,
+and rejection of the reviewed draft checksum. Worker processes 19504 and
+19505 used PostgreSQL backends 425 and 436 and left one live attempt and
+two receipts. The full run used a disposable copy of the verification
+harness with a 300-second WSL deadline. The transcript and database
+diagnostics are in `.tmp/moleculeflow-t003-1796196458-6736/` in the native
+verification copy.
+
+## Original implementation evidence
+
+The sections below describe the reviewed revision. The migration checksum,
+catalog fingerprint, and test totals in these sections are historical.
 
 ## Contract and migration
 

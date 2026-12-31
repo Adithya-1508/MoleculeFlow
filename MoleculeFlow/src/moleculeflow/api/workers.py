@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 import psycopg
@@ -88,6 +89,22 @@ class ClaimRequest(BaseModel):
         return value
 
 
+class LeaseRenew(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    worker_session_id: ModelUUID
+    worker_epoch: str = Field(pattern=r"^(0|[1-9][0-9]{0,18})$")
+    fence: str = Field(pattern=r"^(0|[1-9][0-9]{0,18})$")
+    phase: Literal["LOADING", "EXECUTING", "UPLOADING", "VALIDATING"]
+
+    @field_validator("worker_epoch", "fence")
+    @classmethod
+    def bounded(cls, value: str) -> str:
+        if int(value) > claims.BIGINT_MAX:
+            raise ValueError("value exceeds the database bound")
+        return value
+
+
 def worker_router(config: Settings, pool: Pool | None) -> APIRouter:
     router = APIRouter()
     tenant_credentials = load_tenant_tokens(config.tenant_tokens)
@@ -158,6 +175,24 @@ def worker_router(config: Settings, pool: Pool | None) -> APIRouter:
                 UUID(body.slot_id),
                 UUID(body.request_id),
                 body.max_jobs,
+            )
+
+        return await respond(request, operation)
+
+    @router.post(
+        "/internal/v1/attempts/{attempt_id}/renew", operation_id="renewAttempt"
+    )
+    async def renew(request: Request, attempt_id: UUID) -> JSONResponse:
+        async def operation(pool: Pool, credential: bytes, data: object) -> claims.Row:
+            body = LeaseRenew.model_validate(data)
+            return await claims.renew(
+                pool,
+                credential,
+                attempt_id,
+                UUID(body.worker_session_id),
+                int(body.worker_epoch),
+                int(body.fence),
+                body.phase,
             )
 
         return await respond(request, operation)

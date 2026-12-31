@@ -12,7 +12,14 @@ import rfc8785
 from fastapi.testclient import TestClient
 
 from moleculeflow.api import create_app
-from tests.integration.test_submission import TENANT, TOKEN, check_schema, error
+from tests.integration.test_submission import (
+    INPUT,
+    OTHER_TOKEN,
+    TENANT,
+    TOKEN,
+    check_schema,
+    error,
+)
 from tests.integration.test_submission import database as database
 from tests.integration.test_submission import seeded as seeded
 from tests.integration.test_worker_claims import (
@@ -300,3 +307,32 @@ def test_t203_forced_commit_cancel_orderings(
             assert scenario.read(
                 "SELECT state FROM moleculeflow.jobs WHERE id=%s", grant["job_id"]
             ) == [("SUCCEEDED",)]
+
+
+def test_t203_tenant_downloads_published_output_only(scenario: Scenario) -> None:
+    with TestClient(create_app(scenario.settings)) as client:
+        worker, identity, grant = claimed(scenario, client)
+        artifact_id = candidate(scenario, grant)
+        unpublished = candidate(scenario, grant)
+        for aid in (artifact_id, unpublished):
+            (key,) = scenario.read(
+                "SELECT storage_key FROM moleculeflow.artifacts WHERE id=%s", aid
+            )[0]
+            path = scenario.seeded.root / key
+            path.write_bytes(OUTPUT)
+            path.chmod(0o400)
+        own = {"Authorization": f"Bearer {TOKEN}"}
+        other = {"Authorization": f"Bearer {OTHER_TOKEN}"}
+        # Unpublished candidate is never tenant-visible.
+        error(client.get(f"/v1/artifacts/{unpublished}/content", headers=own), 404)
+        body = commit_body(identity, grant, manifest(grant, artifact_id))
+        assert commit(client, worker, grant, body).status_code == 200
+        fetched = client.get(f"/v1/artifacts/{artifact_id}/content", headers=own)
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.content == OUTPUT
+        assert fetched.headers["X-Content-SHA256"] == sha256(OUTPUT).hexdigest()
+        error(client.get(f"/v1/artifacts/{artifact_id}/content", headers=other), 404)
+        error(client.get(f"/v1/artifacts/{unpublished}/content", headers=own), 404)
+        # Input download still works for the owning tenant.
+        fetched_input = client.get(f"/v1/artifacts/{INPUT}/content", headers=own)
+        assert fetched_input.status_code == 200, fetched_input.text

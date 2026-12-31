@@ -17,6 +17,7 @@ ERRORS = {
         "Valid bearer credentials are required.",
     ),
     "FORBIDDEN": (403, "FORBIDDEN", "Worker operation is not allowed."),
+    "NOT_FOUND": (404, "NOT_FOUND", "Worker object was not found."),
     "VALIDATION_FAILED": (422, "VALIDATION_FAILED", "Invalid worker request."),
     "STALE_LEASE": (409, "STALE_LEASE", "Worker authority is stale."),
     "IDEMPOTENCY_CONFLICT": (
@@ -88,4 +89,22 @@ async def claim(
             cursor,
             "SELECT moleculeflow.claim_worker(%s,%s,%s::bigint,%s,%s,%s) AS result",
             (credential, session_id, epoch, slot_id, request_id, max_jobs),
+        )
+
+
+async def renew(
+    pool: Pool,
+    credential: bytes,
+    attempt_id: UUID,
+    session_id: UUID,
+    epoch: int,
+    fence: int,
+    phase: str,
+) -> Row:
+    async with transaction(pool, write=True) as cursor:
+        return await execute_guard(
+            cursor,
+            "SELECT moleculeflow.renew_attempt"
+            "(%s,%s,%s,%s::bigint,%s::bigint,%s) AS result",
+            (credential, attempt_id, session_id, epoch, fence, phase),
         )

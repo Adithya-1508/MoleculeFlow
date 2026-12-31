@@ -24,7 +24,7 @@ SUPPORTED = [
     (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
     (4, "009959e7b678485022c7f9de04e0c9eb5f72dda2a621608ef784b4751f10cb70"),
     (5, "f0963a1713ab44645aca1040b1feeed170784c4414375c2aa843f1baa090a730"),
-    (6, "dccb6c3c07bab9ccc8613252cd42435bd0bc45c2a4a671db50d1037c164ac96d"),
+    (6, "a49a157ab84dbd2160a2d8ffe970e058cc26395a958286e6799d2076b5d41ae0"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -123,7 +123,7 @@ LEASE_RENEWAL_STRUCTURE = (
     "f67bde7530027574fbfac1b9fa46654cd0ce5589604d93fdf425581d80f46156"
 )
 RESULT_PUBLICATION_STRUCTURE = (
-    "66bdb16a6d7b9a44ad7865237b26c2f46c4b1348dd1b5432730a13b04e43f7b7"
+    "96ef393a3005f611cbee2a05630ded1ef25f3791c384c3c09a9d2c913aeff283"
 )
 READ_WORKER_PRIVILEGES = """
     WITH worker AS (
@@ -142,7 +142,7 @@ READ_WORKER_PRIVILEGES = """
             'worker_time', 'worker_resources_fit', 'worker_manifest_json',
             'worker_claim_response', 'renew_attempt',
             'published_result_json', 'commit_result', 'confirm_cleanup',
-            'get_published_result')
+            'get_published_result', 'tenant_downloadable_artifact')
     ), app_tables AS (
         SELECT c.* FROM pg_class c JOIN app n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
@@ -193,14 +193,26 @@ READ_WORKER_PRIVILEGES = """
                   WHERE att.attrelid = c.oid AND a.grantee <> c.relowner
               ))
         )
-        AND (SELECT count(*) = 12 AND bool_and(
+        AND (SELECT count(*) = 13 AND bool_and(
             p.proowner = j.relowner
-            AND p.prosecdef = (p.exposed OR p.proname = 'get_published_result')
+            AND p.prosecdef = (p.exposed OR p.proname IN
+                ('get_published_result', 'tenant_downloadable_artifact'))
             AND p.proconfig = ARRAY['search_path=pg_catalog']
-            AND (SELECT count(*) = CASE WHEN p.exposed
-                         OR p.proname = 'get_published_result' THEN 2 ELSE 1 END
+            AND (SELECT count(*) = CASE WHEN p.exposed OR p.proname IN
+                         ('get_published_result',
+                          'tenant_downloadable_artifact') THEN 2 ELSE 1 END
                  AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
                  AND count(*) FILTER (WHERE a.grantee = w.oid) = p.exposed::integer
+                 AND count(*) FILTER (WHERE p.proname =
+                         'tenant_downloadable_artifact' AND a.grantee =
+                         (SELECT oid FROM pg_roles
+                          WHERE rolname = 'moleculeflow_artifact'))
+                     = (p.proname = 'tenant_downloadable_artifact')::integer
+                 AND count(*) FILTER (WHERE p.proname =
+                         'get_published_result' AND a.grantee =
+                         (SELECT oid FROM pg_roles
+                          WHERE rolname = 'moleculeflow_submission'))
+                     = (p.proname = 'get_published_result')::integer
                  AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
                               AND NOT a.is_grantable)
                  FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a)

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from pathlib import Path
 
 from moleculeflow.api import database_pool
@@ -15,7 +16,19 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
         slot = asyncio.BoundedSemaphore(1)
         for candidate in await artifacts.cleanup_candidates(pool):
             tenant, identity = candidate["tenant_id"], candidate["id"]
-            marked, eligible = await artifacts.prepare_cleanup(pool, tenant, identity)
+            try:
+                marked, eligible = await artifacts.prepare_cleanup(
+                    pool, tenant, identity
+                )
+            except Exception as error:
+                # Fail fast (drift and I/O faults fence the run), but name the
+                # candidate so a poison row is findable from logs alone.
+                logging.getLogger(__name__).warning(
+                    "Cleanup preparation failed for %s: %s",
+                    identity,
+                    type(error).__name__,
+                )
+                raise
             tombstoned += marked
             if not eligible:
                 continue
@@ -24,8 +37,23 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
                 await lease.run(local.discard_input, root, identity.hex)
             except BlockingIOError:
                 continue
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Cleanup discard failed for %s: %s",
+                    identity,
+                    type(error).__name__,
+                )
+                raise
             else:
-                reclaimed += await artifacts.reclaimed(pool, tenant, identity)
+                try:
+                    reclaimed += await artifacts.reclaimed(pool, tenant, identity)
+                except Exception as error:
+                    logging.getLogger(__name__).warning(
+                        "Cleanup reclaim record failed for %s: %s",
+                        identity,
+                        type(error).__name__,
+                    )
+                    raise
             finally:
                 lease.close()
                 await workers.drained.wait()

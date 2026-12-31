@@ -28,6 +28,8 @@ ARCHIVE_SIGNATURES = (
     (0, bytes.fromhex("1f8b")),
     (0, b"BZh"),
     (0, bytes.fromhex("fd377a585a00")),
+    (0, bytes.fromhex("28b52ffd")),  # zstd
+    (0, bytes.fromhex("04224d18")),  # lz4 frame
     (0, bytes.fromhex("377abcaf271c")),
     (0, bytes.fromhex("526172211a0700")),
     (0, bytes.fromhex("526172211a070100")),
@@ -148,10 +150,12 @@ class FileLease:
             self.workers.executor.submit(cleanup)
 
     def open_input(self, root: Path, key: str) -> int:
-        with directory(root) as root_fd:
-            fd = open_input(root_fd, key)
-            self.files.callback(os.close, fd)
-            return fd
+        # Hold the shared directory lock for the lease lifetime so the
+        # reconciler's exclusive discard cannot unlink mid-download.
+        root_fd = self.files.enter_context(directory(root, exclusive=False))
+        fd = open_input(root_fd, key)
+        self.files.callback(os.close, fd)
+        return fd
 
     def open_writer(self, root: Path) -> int:
         return self.files.enter_context(directory(root, exclusive=False))

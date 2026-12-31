@@ -499,7 +499,11 @@ def check_contracts(project: Path) -> None:
 
 def check_links(project: Path) -> None:
     workspace = project.parent
-    sources = [workspace / "AGENTS.md", *project.glob("*.md")]
+    sources = [
+        path
+        for path in (workspace / "AGENTS.md", workspace / "README.md")
+        if path.exists()
+    ] + list(project.glob("*.md"))
     for directory in ("contracts", "docs", "specs", ".specify/memory"):
         sources.extend((project / directory).rglob("*.md"))
 
@@ -539,8 +543,8 @@ def check_links(project: Path) -> None:
     for source in sorted(sources):
         artifact = (
             source.relative_to(project).as_posix()
-            if source != workspace / "AGENTS.md"
-            else "../AGENTS.md"
+            if source.is_relative_to(project)
+            else f"../{source.name}"
         )
         for token in parse(source):
             for child in token.children or []:

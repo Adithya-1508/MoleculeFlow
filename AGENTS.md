@@ -17,9 +17,9 @@ Apply this precedence within project work.
 Use the [roadmap](MoleculeFlow/ROADMAP.md), [traceability matrix](MoleculeFlow/TRACEABILITY.md)
 and [implementation status](MoleculeFlow/docs/operations/implementation-status.md)
 to find the authorized milestone and its evidence. Work within that milestone.
-Phase 0.1 ends at planning and harness verification. Start T001 only after a
-new owner instruction. T002 follows T001, T003 follows T002, and lifecycle
-persistence begins in M1. Commits and pushes require explicit authorization.
+M0 and M1 (T101–T103) are merged; v0.2.0 is released.
+Start the next milestone only after a new owner instruction. Commits and
+pushes require explicit authorization.
 
 ## Engineering and evidence
 

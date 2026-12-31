@@ -343,7 +343,8 @@ BEGIN
         BEGIN
             IF candidate.id IS NOT NULL THEN
                 SELECT * INTO tenant FROM moleculeflow.tenants
-                    WHERE id = candidate.tenant_id AND active FOR NO KEY UPDATE;
+                    WHERE id = candidate.tenant_id AND active
+                    FOR NO KEY UPDATE SKIP LOCKED;
                 IF NOT FOUND THEN RAISE SQLSTATE 'MF001'; END IF;
             END IF;
 
@@ -369,12 +370,30 @@ BEGIN
                 END IF;
 
                 SELECT a.* INTO attempt FROM moleculeflow.attempts a
-                JOIN moleculeflow.worker_pool_tenants p ON p.tenant_id = a.tenant_id AND p.pool = slot.pool
-                JOIN moleculeflow.tenants t ON t.id = p.tenant_id AND t.active
                 WHERE a.id = receipt.attempt_id AND a.worker_id = slot.worker_id
-                  AND a.session_id = p_session AND a.slot_id = p_slot;
+                  AND a.session_id = p_session AND a.slot_id = p_slot
+                FOR SHARE;
                 IF NOT FOUND THEN RETURN '"FORBIDDEN"'::jsonb; END IF;
-                SELECT * INTO STRICT job FROM moleculeflow.jobs WHERE id = attempt.job_id;
+                -- Lock every mutable authorization row before evaluating
+                -- disposition, so READ COMMITTED cannot assemble ACTIVE
+                -- from states that never coexisted.
+                SELECT * INTO tenant FROM moleculeflow.tenants
+                    WHERE id = attempt.tenant_id AND active FOR NO KEY UPDATE;
+                IF NOT FOUND THEN RETURN '"FORBIDDEN"'::jsonb; END IF;
+                PERFORM FROM moleculeflow.worker_pool_tenants
+                    WHERE tenant_id = attempt.tenant_id AND pool = slot.pool
+                    FOR SHARE;
+                IF NOT FOUND THEN RETURN '"FORBIDDEN"'::jsonb; END IF;
+                SELECT * INTO STRICT job FROM moleculeflow.jobs
+                    WHERE id = attempt.job_id FOR SHARE;
+                PERFORM FROM moleculeflow.worker_models
+                    WHERE worker_id = slot.worker_id
+                      AND model_version_id = job.model_version_id
+                    FOR SHARE;
+                IF NOT FOUND THEN
+                    RETURN moleculeflow.worker_claim_response(
+                        p_request, clock_timestamp(), attempt, p_epoch, 'REVOKED');
+                END IF;
                 instant := clock_timestamp();
                 manifest := convert_from(attempt.manifest_bytes, 'UTF8')::jsonb;
                 disposition := CASE
@@ -389,9 +408,6 @@ BEGIN
                         AND manifest->>'runtime_sha256' = slot.runtime_sha256
                         AND moleculeflow.worker_resources_fit(manifest->'resources',
                                                             slot.cpu_millicores, slot.memory_bytes)
-                        AND EXISTS (SELECT FROM moleculeflow.worker_models m
-                                    WHERE m.worker_id = slot.worker_id
-                                      AND m.model_version_id = job.model_version_id)
                     THEN 'ACTIVE' ELSE 'REVOKED' END;
                 RETURN moleculeflow.worker_claim_response(p_request, instant, attempt, p_epoch, disposition);
             END IF;

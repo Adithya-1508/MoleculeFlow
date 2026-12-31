@@ -293,6 +293,7 @@ DECLARE
     instant timestamptz;
     deadline timestamptz;
     disposition text;
+    lock_skipped boolean := false;
 BEGIN
     PERFORM moleculeflow.worker_guard();
     IF p_session IS NULL OR p_epoch IS NULL OR p_epoch < 0 OR p_slot IS NULL
@@ -345,7 +346,10 @@ BEGIN
                 SELECT * INTO tenant FROM moleculeflow.tenants
                     WHERE id = candidate.tenant_id AND active
                     FOR NO KEY UPDATE SKIP LOCKED;
-                IF NOT FOUND THEN RAISE SQLSTATE 'MF001'; END IF;
+                IF NOT FOUND THEN
+                    lock_skipped := true;
+                    RAISE SQLSTATE 'MF001';
+                END IF;
             END IF;
 
             SELECT s.* INTO slot FROM moleculeflow.worker_slots s
@@ -433,7 +437,10 @@ BEGIN
                     AND m.model_version_id = j.model_version_id
                 WHERE j.id = candidate.id AND j.tenant_id = tenant.id
                 FOR UPDATE OF j SKIP LOCKED FOR SHARE OF p, m SKIP LOCKED;
-                IF NOT FOUND THEN RAISE SQLSTATE 'MF001'; END IF;
+                IF NOT FOUND THEN
+                    lock_skipped := true;
+                    RAISE SQLSTATE 'MF001';
+                END IF;
                 submission := convert_from(job.manifest_bytes, 'UTF8')::jsonb;
                 WITH locked AS MATERIALIZED (
                     SELECT a.* FROM moleculeflow.artifacts a
@@ -451,6 +458,12 @@ BEGIN
                 WHERE i.tenant_id = job.tenant_id AND i.job_id = job.id;
             END IF;
 
+            IF candidate.id IS NULL AND lock_skipped THEN
+                -- Contention is transient: return empty without burning
+                -- the request ID into a durable empty receipt.
+                RETURN moleculeflow.worker_claim_response(
+                    p_request, clock_timestamp(), NULL, p_epoch, NULL);
+            END IF;
             SELECT * INTO STRICT budget FROM moleculeflow.claim_receipt_budget FOR UPDATE;
             IF budget.used = budget.max_receipts THEN RETURN '"CAPACITY_UNAVAILABLE"'::jsonb; END IF;
             instant := clock_timestamp();

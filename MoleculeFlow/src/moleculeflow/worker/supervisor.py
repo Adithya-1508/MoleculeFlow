@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -90,13 +90,17 @@ class Supervisor:
     def run_once(self, *, max_polls: int = 1) -> ExecutionResult | None:
         """Poll (bounded) for one ACTIVE grant and execute it."""
         grant = None
+        timing: tuple[float, float] = (0.0, 0.0)
         for poll in range(max_polls):
+            sent = time.monotonic()
             response = self.claim()
+            timing = (sent, time.monotonic())
             grants = response.get("grants") or []
             if grants:
                 if grants[0].get("disposition") != "ACTIVE":
                     raise LeaseLost("grant disposition is not ACTIVE")
                 grant = grants[0]
+                grant = {**grant, "_server_time": response.get("server_time")}
                 break
             if poll + 1 < max_polls:
                 delay = min(
@@ -110,23 +114,45 @@ class Supervisor:
                     return None
         if grant is None:
             return None
-        return self._execute(grant)
+        return self._execute(grant, timing)
 
     @staticmethod
-    def _parse_time(value: Any) -> float:
-        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return (moment - datetime.now(UTC)).total_seconds()
+    def _moment(value: Any) -> datetime:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
 
-    def _execute(self, grant: dict[str, Any]) -> ExecutionResult:
-        remaining = self._parse_time(grant["attempt_deadline_at"])
-        if remaining <= 0:
+    @classmethod
+    def _budget_mono(
+        cls, expiry: Any, server_time: Any, sent: float, received: float
+    ) -> float:
+        """Monotonic instant of a server expiry, worker-clock independent.
+
+        Remaining budget is expiry - server_time (both server clock),
+        minus the full round-trip latency as a conservative bound on
+        how stale server_time was at receipt. Missing server_time is a
+        contract violation: fail closed, never fall back to wall clock.
+        """
+        if not server_time:
+            raise SupervisorError("reply missing server_time; failing closed")
+        remaining = (cls._moment(expiry) - cls._moment(server_time)).total_seconds()
+        return received + remaining - (received - sent)
+
+    def _execute(
+        self, grant: dict[str, Any], timing: tuple[float, float]
+    ) -> ExecutionResult:
+        sent, received = timing
+        server_time = grant.get("_server_time")
+        deadline_mono = self._budget_mono(
+            grant["attempt_deadline_at"], server_time, sent, received
+        )
+        lease_expiry_mono = self._budget_mono(
+            grant["lease_expires_at"], server_time, sent, received
+        )
+        # Known lease expiry is enforced here, not delegated to the
+        # renewal thread: an expired grant never launches.
+        if time.monotonic() >= lease_expiry_mono:
+            raise LeaseLost("lease already expired at claim receipt")
+        if time.monotonic() >= deadline_mono:
             raise LeaseLost("attempt deadline already passed")
-        deadline_mono = time.monotonic() + remaining
-        lease_expiry_mono = deadline_mono
-        if grant.get("lease_expires_at"):
-            lease_expiry_mono = time.monotonic() + max(
-                0.0, self._parse_time(grant["lease_expires_at"])
-            )
         manifest = grant["manifest"]
         request = json.dumps(
             {"inputs": manifest["input_artifacts"], "config": manifest["config"]}
@@ -187,6 +213,7 @@ class Supervisor:
                 if child.poll() is not None or time.monotonic() >= deadline_mono:
                     return
                 while True:
+                    renew_sent = time.monotonic()
                     try:
                         reply = self.renew(grant)
                     except LeaseLost:
@@ -207,10 +234,16 @@ class Supervisor:
                             return
                         continue
                     renewals += 1
-                    if reply.get("lease_expires_at"):
-                        lease_expiry_mono = time.monotonic() + max(
-                            0.0, self._parse_time(reply["lease_expires_at"])
+                    try:
+                        lease_expiry_mono = self._budget_mono(
+                            reply["lease_expires_at"],
+                            reply.get("server_time"),
+                            renew_sent,
+                            time.monotonic(),
                         )
+                    except (SupervisorError, KeyError, ValueError):
+                        lease_lost.set()
+                        return
                     break
 
         stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
@@ -236,6 +269,10 @@ class Supervisor:
             while True:
                 if lease_lost.is_set():
                     raise LeaseLost("lease renewal rejected during execution")
+                if time.monotonic() >= lease_expiry_mono:
+                    # Independent of the renewal thread: a stalled or
+                    # dead renewal loop cannot extend authority.
+                    raise LeaseLost("known lease expiry reached during execution")
                 if self._stop.is_set():
                     raise SupervisorError("supervisor stop requested")
                 wait = deadline_mono - time.monotonic()
@@ -286,6 +323,10 @@ class Supervisor:
             raise error
         if lease_lost.is_set():
             raise LeaseLost("lease renewal rejected during execution")
+        if time.monotonic() >= lease_expiry_mono:
+            raise LeaseLost("known lease expiry reached before return")
+        if time.monotonic() >= deadline_mono:
+            raise LeaseLost("attempt deadline reached before return")
         return ExecutionResult(
             attempt_id=str(grant["attempt_id"]),
             job_id=str(grant["job_id"]),

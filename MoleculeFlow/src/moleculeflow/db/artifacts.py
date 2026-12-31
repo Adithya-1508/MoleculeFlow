@@ -253,17 +253,17 @@ async def finalize(
 
 
 async def verified(pool: Pool, tenant: UUID, artifact_id: UUID) -> dict[str, Any]:
+    # Authorization lives in the SECURITY DEFINER function: owned verified
+    # inputs and published outputs of the tenant's own results only.
     async with transaction(pool) as cursor:
         await cursor.execute(
-            "SELECT a.* FROM moleculeflow.artifacts a JOIN moleculeflow.tenants t"
-            " ON t.id = a.tenant_id WHERE a.tenant_id = %s AND a.id = %s"
-            " AND a.purpose = 'INPUT' AND a.state = 'VERIFIED' AND t.active",
+            "SELECT moleculeflow.tenant_downloadable_artifact(%s, %s) AS artifact",
             (tenant, artifact_id),
         )
         row = await cursor.fetchone()
-        if row is None:
+        if row is None or row["artifact"] is None:
             raise SubmissionError(404, "NOT_FOUND", "Artifact is unavailable.")
-        return row
+        return cast(dict[str, Any], row["artifact"])
 
 
 async def cleanup_candidates(pool: Pool) -> list[dict[str, Any]]:

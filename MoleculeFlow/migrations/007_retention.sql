@@ -352,6 +352,16 @@ BEGIN
                   AND a.session_id = p_session AND a.slot_id = p_slot
                 FOR SHARE;
                 IF NOT FOUND THEN RETURN '"FORBIDDEN"'::jsonb; END IF;
+                -- Revalidate authorization exactly as the receipt branch
+                -- does: a tombstone must not resurrect a grant identity
+                -- for a tenant or pool mapping that has been revoked.
+                SELECT * INTO tenant FROM moleculeflow.tenants
+                    WHERE id = attempt.tenant_id AND active FOR NO KEY UPDATE;
+                IF NOT FOUND THEN RETURN '"FORBIDDEN"'::jsonb; END IF;
+                PERFORM FROM moleculeflow.worker_pool_tenants
+                    WHERE tenant_id = attempt.tenant_id AND pool = slot.pool
+                    FOR SHARE;
+                IF NOT FOUND THEN RETURN '"FORBIDDEN"'::jsonb; END IF;
                 RETURN moleculeflow.worker_claim_response(
                     p_request, clock_timestamp(), attempt, p_epoch, 'TERMINAL');
             END IF;

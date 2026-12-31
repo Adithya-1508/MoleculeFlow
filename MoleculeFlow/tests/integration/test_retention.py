@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from moleculeflow.api import create_app
+from tests.integration.test_submission import TENANT, error
 from tests.integration.test_submission import database as database
 from tests.integration.test_submission import seeded as seeded
 from tests.integration.test_worker_claims import (
@@ -208,3 +209,35 @@ def test_retention_claim_vs_sweep_race(scenario: Scenario) -> None:
     assert scenario.read(
         "SELECT count(*) FROM moleculeflow.claim_receipt_tombstones"
     ) == [(1,)]
+
+
+def test_retention_tombstone_replay_tenant_disabled_forbidden(
+    scenario: Scenario,
+) -> None:
+    worker, body = claimed(scenario)
+    make_terminal(scenario)
+    assert sweep(scenario)["receipts_swept"] == 1
+    admin(
+        scenario,
+        "UPDATE moleculeflow.tenants SET active = false WHERE id = %s",
+        TENANT,
+    )
+    with TestClient(create_app(scenario.settings)) as client:
+        error(claim(client, worker, body), 403, "FORBIDDEN")
+    assert scenario.counts()[0] == 1
+
+
+def test_retention_tombstone_replay_pool_mapping_removed_forbidden(
+    scenario: Scenario,
+) -> None:
+    worker, body = claimed(scenario)
+    make_terminal(scenario)
+    assert sweep(scenario)["receipts_swept"] == 1
+    admin(
+        scenario,
+        "DELETE FROM moleculeflow.worker_pool_tenants WHERE tenant_id = %s",
+        TENANT,
+    )
+    with TestClient(create_app(scenario.settings)) as client:
+        error(claim(client, worker, body), 403, "FORBIDDEN")
+    assert scenario.counts()[0] == 1

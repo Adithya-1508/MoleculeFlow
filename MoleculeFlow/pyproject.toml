@@ -45,6 +45,12 @@ strict = true
 explicit_package_bases = true
 files = ["moleculeflow", "src", "tests"]
 
+[[tool.mypy.overrides]]
+# src/moleculeflow is a namespace sibling of the root package; runtime
+# resolves moleculeflow.* via moleculeflow/__init__.py path extension.
+module = ["moleculeflow.adapters.*", "moleculeflow.worker.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 minversion = "9.0.3"
 testpaths = ["tests"]

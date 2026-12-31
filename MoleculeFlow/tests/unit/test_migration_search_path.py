@@ -83,23 +83,65 @@ def strip_comments(sql: str) -> str:
     return "".join(out)
 
 
-def routine_headers(sql: str) -> list[tuple[str, str, str]]:
-    """Return (kind, name, header) for each CREATE FUNCTION/PROCEDURE.
+def _quoted_end(sql: str, start: int) -> int:
+    """Index just past the single-quoted string opening at start."""
+    index = start + 1
+    while index < len(sql):
+        if sql[index] == "'":
+            if sql[index + 1 : index + 2] == "'":
+                index += 2
+                continue
+            return index + 1
+        index += 1
+    return len(sql)
 
-    The header runs from CREATE to the body delimiter (AS $tag$ / AS '...'),
-    so options written after the body are intentionally not accepted:
-    the golden pattern pins search_path in the header, where reviewers
-    and this check can see it.
+
+def routine_statements(sql: str) -> list[tuple[str, str, str, str]]:
+    """Return (kind, name, header, post_body) per CREATE FUNCTION/PROCEDURE.
+
+    The header runs from CREATE to the body delimiter (AS $tag$ / AS '...');
+    post_body is everything between the end of the body and the terminating
+    semicolon. PostgreSQL permits routine options after the body and
+    applies the last SET, so the whole statement must be inspected: a
+    post-body SET search_path can silently override the header pin. The
+    body itself is excluded, so SET statements inside it are not mistaken
+    for routine options. The golden pattern pins search_path in the
+    header only, where reviewers and this check can see it.
     """
-    headers = []
+    statements = []
     for match in CREATE_ROUTINE.finditer(sql):
-        tail = sql[match.end() - 1 :]
-        body = re.search(r"\bAS\s+(?:\$[\w]*\$|')", tail, re.IGNORECASE)
-        end = match.end() - 1 + (body.start() if body else len(tail))
-        headers.append(
-            (match.group(1).upper(), match.group(2), sql[match.start() : end])
+        tail_start = match.end() - 1
+        body = re.search(r"\bAS\s+(\$[\w]*\$|')", sql[tail_start:], re.IGNORECASE)
+        if body is None:
+            end = sql.find(";", match.start())
+            end = len(sql) if end == -1 else end
+            statements.append(
+                (match.group(1).upper(), match.group(2), sql[match.start() : end], "")
+            )
+            continue
+        header = sql[match.start() : tail_start + body.start()]
+        delimiter = body.group(1)
+        body_start = tail_start + body.start(1)
+        if delimiter == "'":
+            body_end = _quoted_end(sql, body_start)
+            # C functions: AS 'object_file', 'link_symbol'.
+            rest = re.match(r"\s*,\s*'", sql[body_end:])
+            if rest:
+                body_end = _quoted_end(sql, body_end + rest.end() - 1)
+        else:
+            closing = sql.find(delimiter, body_start + len(delimiter))
+            body_end = len(sql) if closing == -1 else closing + len(delimiter)
+        end = sql.find(";", body_end)
+        end = len(sql) if end == -1 else end
+        statements.append(
+            (
+                match.group(1).upper(),
+                match.group(2),
+                header,
+                sql[body_end:end],
+            )
         )
-    return headers
+    return statements
 
 
 def alter_statements(sql: str) -> list[tuple[str, str, str]]:
@@ -136,9 +178,25 @@ def _fix_hint() -> str:
 def violations(sql: str, source: str) -> list[str]:
     sql = strip_comments(sql)
     found = []
-    for kind, name, header in routine_headers(sql):
-        definer = re.search(r"\bSECURITY\s+DEFINER\b", header, re.IGNORECASE)
+    for kind, name, header, post_body in routine_statements(sql):
+        definer = re.search(
+            r"\bSECURITY\s+DEFINER\b", header + post_body, re.IGNORECASE
+        )
         pins = _pins(header)
+        if _pins(post_body):
+            # PostgreSQL permits options after the body and applies the
+            # last SET, so a post-body pin overrides (or duplicates) the
+            # header pin where reviewers do not look. Flag any SET
+            # search_path outside the header, whatever its value.
+            found.append(
+                f"{source}: {kind} {name}: SET search_path after the "
+                "function body; PostgreSQL permits options there and "
+                "applies the last SET, so it can override the header "
+                "pin invisibly. Fix: keep exactly one "
+                "`SET search_path = pg_catalog` in the routine header "
+                "and remove the post-body SET."
+            )
+            continue
         if len(pins) > 1:
             # PostgreSQL applies the last SET, so a duplicate makes the
             # effective value invisible to a reviewer reading the first.
@@ -209,7 +267,7 @@ def test_every_migration_routine_pins_search_path() -> None:
     problems: list[str] = []
     for path in files:
         sql = path.read_text(encoding="utf-8")
-        total += len(routine_headers(strip_comments(sql)))
+        total += len(routine_statements(strip_comments(sql)))
         problems.extend(violations(sql, f"migrations/{path.name}"))
     assert total > 0, "no routines parsed; parser or migrations layout changed"
     assert not problems, "\n".join(problems)
@@ -338,4 +396,38 @@ def test_quoted_search_path_parameter_evasion_is_caught() -> None:
         problems = violations(sql, "fixture.sql")
         assert len(problems) == 1, sql
     good = 'ALTER FUNCTION moleculeflow.f() SET "search_path" = pg_catalog;'
+    assert violations(good, "fixture.sql") == []
+
+
+def test_post_body_search_path_override_is_caught() -> None:
+    # PostgreSQL permits options after the body and applies the last SET,
+    # so each of these silently defeats or duplicates the header pin.
+    bad = (
+        # Codex review snippet: post-body public overrides header pin.
+        "CREATE FUNCTION moleculeflow.f() RETURNS int LANGUAGE sql "
+        "SECURITY DEFINER SET search_path = pg_catalog "
+        "AS $$ SELECT 1 $$ SET search_path = public;",
+        # Post-body duplicate, even with the correct value.
+        "CREATE FUNCTION moleculeflow.f() RETURNS int LANGUAGE sql "
+        "SECURITY DEFINER SET search_path = pg_catalog "
+        "AS $$ SELECT 1 $$ SET search_path = pg_catalog;",
+        # Pin only after the body: header-only convention still applies.
+        "CREATE FUNCTION moleculeflow.f() RETURNS int LANGUAGE sql "
+        "SECURITY DEFINER AS $$ SELECT 1 $$ "
+        "SET search_path = pg_catalog;",
+        # Same evasion with a single-quoted body.
+        "CREATE FUNCTION moleculeflow.f() RETURNS int LANGUAGE sql "
+        "SECURITY DEFINER SET search_path = pg_catalog "
+        "AS 'SELECT 1' SET search_path = public;",
+    )
+    for sql in bad:
+        problems = violations(sql, "fixture.sql")
+        assert len(problems) == 1, sql
+        assert "after the function body" in problems[0]
+    # SET inside the body is runtime behaviour, not a routine option.
+    good = (
+        "CREATE FUNCTION moleculeflow.f() RETURNS void LANGUAGE plpgsql "
+        "SECURITY DEFINER SET search_path = pg_catalog AS $$ "
+        "BEGIN SET LOCAL search_path = public; END $$;"
+    )
     assert violations(good, "fixture.sql") == []

@@ -7,7 +7,7 @@ planned execution path uses a deterministic CPU mock. Later work will evaluate
 deadline-aware scheduling with measured runtime and memory profiles.
 
 **Current status.** M1 durable job lifecycle is merged (T101–T103, PRs
-#7–#9) and the v0.2.0 candidate is pending owner approval. M0 delivered the
+#7–#9) and v0.2.0 is released. M0 delivered the
 locked CPU-only environment, contract checks and PostgreSQL foundation; M1
 adds authenticated model discovery, verified tenant input storage, durable
 idempotent submissions, job inspection, paginated listing and queued

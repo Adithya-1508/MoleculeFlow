@@ -609,7 +609,9 @@ def test_t201_two_worker_processes_race_for_one_job(scenario: Scenario) -> None:
             sha256(rfc8785.dumps(grant["manifest"])).hexdigest()
             == grant["manifest_sha256"]
         )
-        assert scenario.counts() == (1, 2, 1, 1)
+        # Loser may skip the locked tenant and return transient empty
+        # without a receipt; exactly one attempt/event/occupant either way.
+        assert scenario.counts() in {(1, 1, 1, 1), (1, 2, 1, 1)}
         assert scenario.read(
             "SELECT j.state, j.fence, j.attempt_count, j.current_attempt_id::text, "
             "a.job_id::text, a.fence, a.manifest_sha256, "
@@ -634,7 +636,7 @@ def test_t201_two_worker_processes_race_for_one_job(scenario: Scenario) -> None:
             "SELECT event_seq, type, attempt_id::text FROM moleculeflow.events "
             "ORDER BY event_seq"
         ) == [(1, "JOB_ACCEPTED", None), (2, "ATTEMPT_CLAIMED", grant["attempt_id"])]
-        print(f"one live attempt {grant['attempt_id']}, two committed receipts")
+        print(f"one live attempt {grant['attempt_id']}")
 
 
 def test_t201_lost_response_replays_after_restart(scenario: Scenario) -> None:

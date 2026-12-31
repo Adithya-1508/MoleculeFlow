@@ -6,10 +6,12 @@ job state, and CPU and GPU workers with traceable inputs and results. The first
 planned execution path uses a deterministic CPU mock. Later work will evaluate
 deadline-aware scheduling with measured runtime and memory profiles.
 
-**Current status.** M0 tasks T001 and T002 are complete. PR #1 merged the
-contract validation gates, and PR #2 merged the CI trigger correction. The
-post-merge checks passed on main. T003 adds the PostgreSQL foundation and
-migration-aware readiness. See the [implementation status](MoleculeFlow/docs/operations/implementation-status.md)
+**Current status.** M1 durable job lifecycle is merged (T101–T103, PRs
+#7–#9) and the v0.2.0 candidate is pending owner approval. M0 delivered the
+locked CPU-only environment, contract checks and PostgreSQL foundation; M1
+adds authenticated model discovery, verified tenant input storage, durable
+idempotent submissions, job inspection, paginated listing and queued
+cancellation. See the [implementation status](MoleculeFlow/docs/operations/implementation-status.md)
 and [milestone roadmap](MoleculeFlow/ROADMAP.md).
 
 ## Development setup
@@ -23,7 +25,7 @@ cd MoleculeFlow
 uv sync --locked --all-groups --no-python-downloads --python "$(command -v python3.12)"
 uv run --no-sync ruff check .
 uv run --no-sync mypy
-bash scripts/verify_postgres.sh -m m0
+bash scripts/verify_postgres.sh
 ```
 
 See the [full bootstrap instructions](MoleculeFlow/docs/operations/development.md#t001-cpu-only-bootstrap)

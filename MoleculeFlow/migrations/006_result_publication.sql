@@ -330,11 +330,48 @@ BEGIN
 END;
 $$;
 
+-- Tenant download authorization (OpenAPI downloadArtifact): owned verified
+-- inputs and published outputs referenced by the tenant's own results.
+-- Unpublished candidates and cross-tenant outputs are never visible.
+CREATE FUNCTION moleculeflow.tenant_downloadable_artifact(
+    p_tenant uuid, p_artifact uuid
+)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    artifact moleculeflow.artifacts%ROWTYPE;
+BEGIN
+    IF NOT pg_try_advisory_xact_lock_shared(5579797646051470437) THEN
+        RAISE EXCEPTION 'migration in progress' USING ERRCODE = 'lock_not_available';
+    END IF;
+    SELECT a.* INTO artifact
+        FROM moleculeflow.artifacts a
+        JOIN moleculeflow.tenants t ON t.id = a.tenant_id AND t.active
+        WHERE a.tenant_id = p_tenant AND a.id = p_artifact
+          AND a.state = 'VERIFIED'
+          AND (a.purpose = 'INPUT'
+               OR (a.purpose = 'PUBLISHED' AND EXISTS (
+                   SELECT FROM moleculeflow.result_outputs o
+                   JOIN moleculeflow.results r ON r.id = o.result_id
+                   WHERE o.tenant_id = p_tenant AND o.artifact_id = a.id
+                     AND o.sha256 = a.sha256 AND r.tenant_id = p_tenant)));
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    RETURN jsonb_build_object(
+        'id', artifact.id, 'tenant_id', artifact.tenant_id,
+        'purpose', artifact.purpose, 'state', artifact.state,
+        'sha256', artifact.sha256, 'size_bytes', artifact.size_bytes,
+        'media_type', artifact.media_type, 'storage_key', artifact.storage_key,
+        'object_version', artifact.object_version);
+END;
+$$;
+
 REVOKE ALL ON FUNCTION
     moleculeflow.published_result_json(moleculeflow.results, moleculeflow.attempts),
     moleculeflow.commit_result(bytea, uuid, uuid, bigint, bigint, bytea, text),
     moleculeflow.confirm_cleanup(bytea, uuid, bigint, uuid, bigint, uuid[]),
-    moleculeflow.get_published_result(uuid, uuid)
+    moleculeflow.get_published_result(uuid, uuid),
+    moleculeflow.tenant_downloadable_artifact(uuid, uuid)
     FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION
     moleculeflow.commit_result(bytea, uuid, uuid, bigint, bigint, bytea, text),
@@ -342,3 +379,6 @@ GRANT EXECUTE ON FUNCTION
     TO moleculeflow_worker_api;
 GRANT EXECUTE ON FUNCTION moleculeflow.get_published_result(uuid, uuid)
     TO moleculeflow_submission;
+GRANT EXECUTE ON FUNCTION
+    moleculeflow.tenant_downloadable_artifact(uuid, uuid)
+    TO moleculeflow_artifact;

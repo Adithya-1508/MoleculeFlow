@@ -440,6 +440,10 @@ paths:
           $ref: '#/components/responses/404'
         '409':
           $ref: '#/components/responses/409'
+        '413':
+          $ref: '#/components/responses/413'
+        '415':
+          $ref: '#/components/responses/415'
         '422':
           $ref: '#/components/responses/422'
         '429':
@@ -497,8 +501,8 @@ paths:
       summary: Pull one compatible execution cohort
       description: Claim request receipt is durable. Empty poll is 200 with empty grants and retry_after_ms.
         Same request_id returns original identities and current disposition; only ACTIVE is executable.
-        Max one exclusive slot, at most eight compatible mock items; Boltz one. Server enforces model/tenant/config/shape
-        compatibility; no client-selected jobs.
+        M2 grants at most one job in an exclusive slot. Future cohorts support up to eight compatible
+        mock items; Boltz remains one. The server enforces eligibility and selects the job.
       responses:
         '200':
           description: Success
@@ -516,6 +520,10 @@ paths:
           $ref: '#/components/responses/404'
         '409':
           $ref: '#/components/responses/409'
+        '413':
+          $ref: '#/components/responses/413'
+        '415':
+          $ref: '#/components/responses/415'
         '422':
           $ref: '#/components/responses/422'
         '429':

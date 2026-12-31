@@ -50,4 +50,8 @@ minversion = "9.0.3"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--strict-config --strict-markers"
-markers = ["m0: foundation acceptance checks", "m1: durable lifecycle acceptance checks"]
+markers = [
+    "m0: foundation acceptance checks",
+    "m1: durable lifecycle acceptance checks",
+    "m2: distributed worker acceptance checks",
+]

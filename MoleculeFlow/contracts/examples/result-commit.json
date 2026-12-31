@@ -2,11 +2,11 @@
   "worker_session_id": "11111111-1111-4111-8111-111111111111",
   "worker_epoch": "1",
   "fence": "1",
-  "manifest_sha256": "5fcbfa699446ccf30e24c4da81ef6360d351c4ae01b3e93e77f88c591a1ee1e2",
+  "manifest_sha256": "542a9f1030d0714fb8efc6b5bd1b6aac42769e6412711212b0ef29b345584874",
   "manifest": {
     "job_id": "33333333-3333-4333-8333-333333333333",
     "attempt_id": "22222222-2222-4222-8222-222222222222",
-    "execution_manifest_sha256": "89933bfa3478530faa239407727a95d3f66f957962522dc4bc534110580e1405",
+    "execution_manifest_sha256": "09a418466d9b971e1a691db858d80d9f965c3befea5855748c0bb5e7894259d2",
     "outputs": [
       {
         "name": "prediction.json",

@@ -15,12 +15,14 @@ LIFECYCLE_PATH = BOOTSTRAP_PATH.with_name("001_lifecycle.sql")
 INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
 JOB_QUERIES_PATH = BOOTSTRAP_PATH.with_name("003_job_queries.sql")
 WORKER_CLAIMS_PATH = BOOTSTRAP_PATH.with_name("004_worker_claims.sql")
+LEASE_RENEWAL_PATH = BOOTSTRAP_PATH.with_name("005_lease_renewal.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
     (2, "ee7260f556bf57450b6bb4547757297f98508d7f28759f74ace976971729ccc3"),
     (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
     (4, "009959e7b678485022c7f9de04e0c9eb5f72dda2a621608ef784b4751f10cb70"),
+    (5, "f0963a1713ab44645aca1040b1feeed170784c4414375c2aa843f1baa090a730"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -58,7 +60,7 @@ HAS_UNTRACKED_OBJECTS = sql.SQL("""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
-    ORDER BY version LIMIT 6
+    ORDER BY version LIMIT 7
 """
 HAS_LIFECYCLE = "SELECT to_regnamespace('moleculeflow') IS NOT NULL"
 READ_LIFECYCLE = """
@@ -115,6 +117,9 @@ JOB_QUERIES_STRUCTURE = (
 WORKER_CLAIMS_STRUCTURE = (
     "ee27fba7db43f0a61e70e90f436ea1917eb166e693c461fdf179ddcacf3ba74b"
 )
+LEASE_RENEWAL_STRUCTURE = (
+    "f67bde7530027574fbfac1b9fa46654cd0ce5589604d93fdf425581d80f46156"
+)
 READ_WORKER_PRIVILEGES = """
     WITH worker AS (
         SELECT oid FROM pg_roles WHERE rolname = 'moleculeflow_worker_api'
@@ -125,11 +130,12 @@ READ_WORKER_PRIVILEGES = """
     ), meta AS (
         SELECT oid, nspacl FROM pg_namespace WHERE nspname = 'moleculeflow_meta'
     ), routines AS (
-        SELECT p.*, p.proname IN ('register_worker', 'claim_worker') AS exposed
+        SELECT p.*, p.proname IN ('register_worker', 'claim_worker',
+            'renew_attempt') AS exposed
         FROM pg_proc p JOIN app n ON n.oid = p.pronamespace
         WHERE p.proname IN ('register_worker', 'claim_worker', 'worker_guard',
             'worker_time', 'worker_resources_fit', 'worker_manifest_json',
-            'worker_claim_response')
+            'worker_claim_response', 'renew_attempt')
     ), app_tables AS (
         SELECT c.* FROM pg_class c JOIN app n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
@@ -179,7 +185,7 @@ READ_WORKER_PRIVILEGES = """
                   WHERE att.attrelid = c.oid AND a.grantee <> c.relowner
               ))
         )
-        AND (SELECT count(*) = 7 AND bool_and(
+        AND (SELECT count(*) = 8 AND bool_and(
             p.proowner = j.relowner
             AND p.prosecdef = p.exposed
             AND p.proconfig = ARRAY['search_path=pg_catalog']
@@ -329,6 +335,12 @@ def _execute_worker_claims(
     connection.execute(script)
 
 
+def _execute_lease_renewal(
+    connection: psycopg.Connection[tuple[object, ...]], script: str
+) -> None:
+    connection.execute(script)
+
+
 def validate_structure(structure: tuple[object, ...] | None) -> None:
     if structure != EXPECTED_STRUCTURE:
         raise MigrationError("migration ledger missing or schema mismatch")
@@ -352,6 +364,7 @@ def validate_lifecycle(structure: tuple[object, ...] | None, version: int) -> No
         INPUT_UPLOADS_STRUCTURE,
         JOB_QUERIES_STRUCTURE,
         WORKER_CLAIMS_STRUCTURE,
+        LEASE_RENEWAL_STRUCTURE,
     )[version - 1]
     if structure != (expected,):
         raise MigrationError("lifecycle schema missing or schema mismatch")
@@ -410,6 +423,7 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
             INPUT_UPLOADS_PATH,
             JOB_QUERIES_PATH,
             WORKER_CLAIMS_PATH,
+            LEASE_RENEWAL_PATH,
         ),
         SUPPORTED,
         strict=True,
@@ -462,8 +476,10 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                     _execute_input_uploads(connection, scripts[2])
                 elif next_version == 3:
                     _execute_job_queries(connection, scripts[3])
-                else:
+                elif next_version == 4:
                     _execute_worker_claims(connection, scripts[4])
+                else:
+                    _execute_lease_renewal(connection, scripts[5])
                 version, digest = SUPPORTED[next_version]
                 validate_lifecycle(
                     connection.execute(READ_LIFECYCLE).fetchone(), version
@@ -472,7 +488,7 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                     validate_job_query_privileges(
                         connection.execute(READ_JOB_QUERY_PRIVILEGES).fetchone()
                     )
-                if version == 4:
+                if version == 5:
                     validate_worker_privileges(
                         connection.execute(READ_WORKER_PRIVILEGES).fetchone()
                     )
@@ -522,7 +538,7 @@ def main() -> int:
         )
         return 1
     print(
-        "Migrations through 004 applied." if applied else "Migrations already applied."
+        "Migrations through 005 applied." if applied else "Migrations already applied."
     )
     return 0
 

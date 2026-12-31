@@ -16,6 +16,7 @@ INPUT_UPLOADS_PATH = BOOTSTRAP_PATH.with_name("002_input_uploads.sql")
 JOB_QUERIES_PATH = BOOTSTRAP_PATH.with_name("003_job_queries.sql")
 WORKER_CLAIMS_PATH = BOOTSTRAP_PATH.with_name("004_worker_claims.sql")
 LEASE_RENEWAL_PATH = BOOTSTRAP_PATH.with_name("005_lease_renewal.sql")
+RESULT_PUBLICATION_PATH = BOOTSTRAP_PATH.with_name("006_result_publication.sql")
 SUPPORTED = [
     (0, "9e56e4faef518a345904efaedfab15661eddd8e0a0fac974cfa3ea87878a6166"),
     (1, "2276911c55fa49c6aadb5cd076643d08d10c24f9da04200a196cd13fe1e7675b"),
@@ -23,6 +24,7 @@ SUPPORTED = [
     (3, "5d807fc1ecd15a9ffcd08ab275eb8e52f1c701742574b6bf6a2a7456463857f2"),
     (4, "009959e7b678485022c7f9de04e0c9eb5f72dda2a621608ef784b4751f10cb70"),
     (5, "f0963a1713ab44645aca1040b1feeed170784c4414375c2aa843f1baa090a730"),
+    (6, "dccb6c3c07bab9ccc8613252cd42435bd0bc45c2a4a671db50d1037c164ac96d"),
 ]
 HAS_SCHEMA = "SELECT to_regnamespace('moleculeflow_meta') IS NOT NULL"
 OBJECT_CATALOGS = """
@@ -60,7 +62,7 @@ HAS_UNTRACKED_OBJECTS = sql.SQL("""
 LOCK_LEDGER = "LOCK TABLE ONLY moleculeflow_meta.schema_migrations IN ACCESS SHARE MODE"
 READ_LEDGER = """
     SELECT version, checksum_sha256 FROM moleculeflow_meta.schema_migrations
-    ORDER BY version LIMIT 7
+    ORDER BY version LIMIT 8
 """
 HAS_LIFECYCLE = "SELECT to_regnamespace('moleculeflow') IS NOT NULL"
 READ_LIFECYCLE = """
@@ -120,6 +122,9 @@ WORKER_CLAIMS_STRUCTURE = (
 LEASE_RENEWAL_STRUCTURE = (
     "f67bde7530027574fbfac1b9fa46654cd0ce5589604d93fdf425581d80f46156"
 )
+RESULT_PUBLICATION_STRUCTURE = (
+    "66bdb16a6d7b9a44ad7865237b26c2f46c4b1348dd1b5432730a13b04e43f7b7"
+)
 READ_WORKER_PRIVILEGES = """
     WITH worker AS (
         SELECT oid FROM pg_roles WHERE rolname = 'moleculeflow_worker_api'
@@ -131,11 +136,13 @@ READ_WORKER_PRIVILEGES = """
         SELECT oid, nspacl FROM pg_namespace WHERE nspname = 'moleculeflow_meta'
     ), routines AS (
         SELECT p.*, p.proname IN ('register_worker', 'claim_worker',
-            'renew_attempt') AS exposed
+            'renew_attempt', 'commit_result', 'confirm_cleanup') AS exposed
         FROM pg_proc p JOIN app n ON n.oid = p.pronamespace
         WHERE p.proname IN ('register_worker', 'claim_worker', 'worker_guard',
             'worker_time', 'worker_resources_fit', 'worker_manifest_json',
-            'worker_claim_response', 'renew_attempt')
+            'worker_claim_response', 'renew_attempt',
+            'published_result_json', 'commit_result', 'confirm_cleanup',
+            'get_published_result')
     ), app_tables AS (
         SELECT c.* FROM pg_class c JOIN app n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
@@ -177,7 +184,8 @@ READ_WORKER_PRIVILEGES = """
             SELECT FROM app_tables c
             WHERE c.relname IN ('worker_slots', 'worker_sessions',
                 'worker_pool_tenants', 'worker_models', 'attempts',
-                'claim_receipts', 'claim_receipt_budget')
+                'claim_receipts', 'claim_receipt_budget', 'results',
+                'result_outputs', 'cleanup_attestations')
               AND (c.relowner <> j.relowner OR EXISTS (
                   SELECT FROM aclexplode(c.relacl) a WHERE a.grantee <> c.relowner
               ) OR EXISTS (
@@ -185,11 +193,12 @@ READ_WORKER_PRIVILEGES = """
                   WHERE att.attrelid = c.oid AND a.grantee <> c.relowner
               ))
         )
-        AND (SELECT count(*) = 8 AND bool_and(
+        AND (SELECT count(*) = 12 AND bool_and(
             p.proowner = j.relowner
-            AND p.prosecdef = p.exposed
+            AND p.prosecdef = (p.exposed OR p.proname = 'get_published_result')
             AND p.proconfig = ARRAY['search_path=pg_catalog']
-            AND (SELECT count(*) = CASE WHEN p.exposed THEN 2 ELSE 1 END
+            AND (SELECT count(*) = CASE WHEN p.exposed
+                         OR p.proname = 'get_published_result' THEN 2 ELSE 1 END
                  AND count(*) FILTER (WHERE a.grantee = p.proowner) = 1
                  AND count(*) FILTER (WHERE a.grantee = w.oid) = p.exposed::integer
                  AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
@@ -341,6 +350,12 @@ def _execute_lease_renewal(
     connection.execute(script)
 
 
+def _execute_result_publication(
+    connection: psycopg.Connection[tuple[object, ...]], script: str
+) -> None:
+    connection.execute(script)
+
+
 def validate_structure(structure: tuple[object, ...] | None) -> None:
     if structure != EXPECTED_STRUCTURE:
         raise MigrationError("migration ledger missing or schema mismatch")
@@ -365,6 +380,7 @@ def validate_lifecycle(structure: tuple[object, ...] | None, version: int) -> No
         JOB_QUERIES_STRUCTURE,
         WORKER_CLAIMS_STRUCTURE,
         LEASE_RENEWAL_STRUCTURE,
+        RESULT_PUBLICATION_STRUCTURE,
     )[version - 1]
     if structure != (expected,):
         raise MigrationError("lifecycle schema missing or schema mismatch")
@@ -424,6 +440,7 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
             JOB_QUERIES_PATH,
             WORKER_CLAIMS_PATH,
             LEASE_RENEWAL_PATH,
+            RESULT_PUBLICATION_PATH,
         ),
         SUPPORTED,
         strict=True,
@@ -478,8 +495,10 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                     _execute_job_queries(connection, scripts[3])
                 elif next_version == 4:
                     _execute_worker_claims(connection, scripts[4])
-                else:
+                elif next_version == 5:
                     _execute_lease_renewal(connection, scripts[5])
+                else:
+                    _execute_result_publication(connection, scripts[6])
                 version, digest = SUPPORTED[next_version]
                 validate_lifecycle(
                     connection.execute(READ_LIFECYCLE).fetchone(), version
@@ -488,7 +507,7 @@ def migrate(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
                     validate_job_query_privileges(
                         connection.execute(READ_JOB_QUERY_PRIVILEGES).fetchone()
                     )
-                if version == 5:
+                if version == 6:
                     validate_worker_privileges(
                         connection.execute(READ_WORKER_PRIVILEGES).fetchone()
                     )
@@ -538,7 +557,7 @@ def main() -> int:
         )
         return 1
     print(
-        "Migrations through 005 applied." if applied else "Migrations already applied."
+        "Migrations through 006 applied." if applied else "Migrations already applied."
     )
     return 0
 

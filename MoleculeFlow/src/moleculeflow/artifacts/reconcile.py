@@ -2,6 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 
+from moleculeflow import migrations
 from moleculeflow.api import database_pool
 from moleculeflow.settings import Settings
 from src.moleculeflow.api.artifacts import DEPENDENCY_ERRORS
@@ -20,6 +21,8 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
                 marked, eligible = await artifacts.prepare_cleanup(
                     pool, tenant, identity
                 )
+            except migrations.MigrationError:
+                raise
             except (*DEPENDENCY_ERRORS, SubmissionError) as error:
                 logging.getLogger(__name__).warning(
                     "Cleanup preparation failed for %s: %s",
@@ -35,6 +38,8 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
                 await lease.run(local.discard_input, root, identity.hex)
             except BlockingIOError:
                 continue
+            except migrations.MigrationError:
+                raise
             except (*DEPENDENCY_ERRORS, SubmissionError) as error:
                 logging.getLogger(__name__).warning(
                     "Cleanup discard failed for %s: %s",
@@ -45,6 +50,8 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
             else:
                 try:
                     reclaimed += await artifacts.reclaimed(pool, tenant, identity)
+                except migrations.MigrationError:
+                    raise
                 except (*DEPENDENCY_ERRORS, SubmissionError) as error:
                     logging.getLogger(__name__).warning(
                         "Cleanup reclaim record failed for %s: %s",

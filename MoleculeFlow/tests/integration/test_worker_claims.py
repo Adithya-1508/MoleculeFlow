@@ -567,13 +567,9 @@ def test_t201_two_worker_processes_race_for_one_job(scenario: Scenario) -> None:
                 child.stdin.flush()
             for child in children:
                 assert child.stdout and child.stdout.readline().strip() == "ready"
-            # Force both HTTP requests into PostgreSQL before releasing the quota row.
-            with (
-                psycopg.connect(scenario.seeded.admin, connect_timeout=3) as holder,
-                psycopg.connect(
-                    scenario.seeded.admin, connect_timeout=3, autocommit=True
-                ) as observer,
-            ):
+            # Tenant quota row held: both pulls skip the locked tenant and
+            # return transient empty without burning their request IDs.
+            with psycopg.connect(scenario.seeded.admin, connect_timeout=3) as holder:
                 holder.execute(
                     "SELECT id FROM moleculeflow.tenants WHERE id=%s FOR NO KEY UPDATE",
                     (TENANT,),
@@ -582,25 +578,23 @@ def test_t201_two_worker_processes_race_for_one_job(scenario: Scenario) -> None:
                     assert child.stdin
                     child.stdin.write("go\n")
                     child.stdin.flush()
-                deadline = monotonic() + 3.5
-                blocked: list[tuple[Any, ...]] = []
-                while monotonic() < deadline:
-                    blocked = observer.execute(
-                        "SELECT pid FROM pg_stat_activity "
-                        "WHERE datname=current_database() "
-                        "AND query LIKE 'SELECT moleculeflow.claim_worker%' "
-                        "AND wait_event_type='Lock'"
-                    ).fetchall()
-                    if len(blocked) == 2:
-                        break
-                    sleep(0.02)
-                assert len(blocked) == 2, blocked
-            responses = []
-            for child in children:
-                output, _ = child.communicate(timeout=12)
-                assert child.returncode == 0
-                status, value = json.loads(output)
-                responses.append(httpx.Response(status, json=value))
+                responses = []
+                for child in children:
+                    output, _ = child.communicate(timeout=12)
+                    assert child.returncode == 0
+                    status, value = json.loads(output)
+                    responses.append(httpx.Response(status, json=value))
+                assert all(grants(r) == [] for r in responses)
+                assert scenario.counts() == (0, 0, 0, 0)
+                holder.rollback()
+            # Same request IDs now race for real; exactly one grant commits.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(
+                    pool.map(
+                        lambda pair: claim(client, pair[0], pair[1]),
+                        zip(scenario.workers, bodies, strict=True),
+                    )
+                )
         finally:
             for child in children:
                 if child.poll() is None:
@@ -640,11 +634,7 @@ def test_t201_two_worker_processes_race_for_one_job(scenario: Scenario) -> None:
             "SELECT event_seq, type, attempt_id::text FROM moleculeflow.events "
             "ORDER BY event_seq"
         ) == [(1, "JOB_ACCEPTED", None), (2, "ATTEMPT_CLAIMED", grant["attempt_id"])]
-        print(
-            f"worker PIDs {[child.pid for child in children]} raced job {job}; "
-            f"DB PIDs {[row[0] for row in blocked]}; "
-            f"one live attempt {grant['attempt_id']}, two committed receipts"
-        )
+        print(f"one live attempt {grant['attempt_id']}, two committed receipts")
 
 
 def test_t201_lost_response_replays_after_restart(scenario: Scenario) -> None:

@@ -12,14 +12,28 @@ from moleculeflow.worker.supervisor import LeaseLost, Supervisor, SupervisorErro
 DIGEST = sha256(b"hello").hexdigest()
 
 
-def grant(seconds: float = 30) -> dict[str, Any]:
-    deadline = datetime.now(UTC) + timedelta(seconds=seconds)
+def _fmt(moment: datetime) -> str:
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def grant(
+    seconds: float = 30,
+    *,
+    lease_seconds: float | None = None,
+    server_now: datetime | None = None,
+) -> dict[str, Any]:
+    base = server_now or datetime.now(UTC)
+    deadline = base + timedelta(seconds=seconds)
     return {
         "attempt_id": "00000000-0000-4000-8000-000000000001",
         "job_id": "00000000-0000-4000-8000-000000000002",
         "manifest_sha256": "a" * 64,
         "disposition": "ACTIVE",
-        "attempt_deadline_at": deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "attempt_deadline_at": _fmt(deadline),
+        "lease_expires_at": _fmt(
+            base
+            + timedelta(seconds=seconds if lease_seconds is None else lease_seconds)
+        ),
         "manifest": {
             "input_artifacts": [{"artifact_id": "x", "sha256": DIGEST}],
             "config": {},
@@ -30,8 +44,15 @@ def grant(seconds: float = 30) -> dict[str, Any]:
 
 def supervisor(**changes: Any) -> Supervisor:
     values: dict[str, Any] = {
-        "claim": lambda: {"grants": [grant()], "retry_after_ms": 0},
-        "renew": lambda g: {"lease_expires_at": g["attempt_deadline_at"]},
+        "claim": lambda: {
+            "grants": [grant()],
+            "retry_after_ms": 0,
+            "server_time": _fmt(datetime.now(UTC)),
+        },
+        "renew": lambda g: {
+            "lease_expires_at": g["attempt_deadline_at"],
+            "server_time": _fmt(datetime.now(UTC)),
+        },
         "renew_interval": 0.05,
     }
     return Supervisor(**(values | changes))
@@ -69,7 +90,11 @@ def test_supervisor_bounded_polling_empty() -> None:
     def claim() -> dict[str, Any]:
         nonlocal polls
         polls += 1
-        return {"grants": [], "retry_after_ms": 1}
+        return {
+            "grants": [],
+            "retry_after_ms": 1,
+            "server_time": _fmt(datetime.now(UTC)),
+        }
 
     sup = supervisor(claim=claim, poll_interval=0.01, idle_poll_interval=0.01)
     assert sup.run_once(max_polls=3) is None
@@ -78,10 +103,14 @@ def test_supervisor_bounded_polling_empty() -> None:
 
 def test_supervisor_deadline_kills_child() -> None:
     sup = supervisor(
-        claim=lambda: {"grants": [grant(0.3)], "retry_after_ms": 0},
+        claim=lambda: {
+            "grants": [grant(0.3)],
+            "retry_after_ms": 0,
+            "server_time": _fmt(datetime.now(UTC)),
+        },
         child_command=[sys.executable, "-c", "import time; time.sleep(30)"],
     )
-    with pytest.raises(SupervisorError, match="deadline"):
+    with pytest.raises(SupervisorError, match="deadline|lease expiry"):
         sup.run_once()
 
 
@@ -145,7 +174,11 @@ def test_grandchild_ignoring_sigterm_is_sigkilled() -> None:
 
 def test_stderr_flood_does_not_deadlock() -> None:
     sup = supervisor(
-        claim=lambda: {"grants": [grant(10)], "retry_after_ms": 0},
+        claim=lambda: {
+            "grants": [grant(10)],
+            "retry_after_ms": 0,
+            "server_time": _fmt(datetime.now(UTC)),
+        },
         child_command=[
             sys.executable,
             "-c",
@@ -157,24 +190,152 @@ def test_stderr_flood_does_not_deadlock() -> None:
     assert result is not None and result.output == b"ok"
 
 
-def test_slow_renewal_settles_before_result_return() -> None:
-    import time
+def test_slow_renewal_settles_before_result_return(tmp_path: Any) -> None:
+    # Deterministic synchronization, no sleep-based assumptions: the
+    # child exits only after the renewal has entered, and the renewal
+    # completes only when the test releases it. run_once therefore
+    # cannot return before the renewal settles, on any scheduler.
+    import threading
 
-    completed: list[float] = []
+    entered = threading.Event()
+    release = threading.Event()
+    completed: list[int] = []
+    marker = tmp_path / "renewal-entered"
 
     def renew(g: dict[str, Any]) -> dict[str, Any]:
-        time.sleep(0.4)
-        completed.append(time.monotonic())
-        return {"lease_expires_at": g["attempt_deadline_at"]}
+        marker.write_text("entered")
+        entered.set()
+        assert release.wait(timeout=10)
+        completed.append(1)
+        return {
+            "lease_expires_at": g["attempt_deadline_at"],
+            "server_time": _fmt(datetime.now(UTC)),
+        }
 
-    sup = supervisor(renew=renew, renew_interval=0.05)
+    child = (
+        "import os, sys, time\n"
+        f"while not os.path.exists({str(marker)!r}): time.sleep(0.005)\n"
+        "sys.stdout.write('ok')\n"
+    )
+    sup = supervisor(
+        renew=renew,
+        renew_interval=0.01,
+        child_command=[sys.executable, "-c", child],
+    )
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        outcome["result"] = sup.run_once()
+
+    runner = threading.Thread(target=run)
+    runner.start()
+    assert entered.wait(timeout=10)
+    # Child exits once marker exists; renewal still blocked, so the
+    # supervisor must still be settling, not returned.
+    runner.join(timeout=0.5)
+    assert runner.is_alive()
+    assert completed == []
+    release.set()
+    runner.join(timeout=10)
+    assert not runner.is_alive()
+    result = outcome["result"]
+    assert result is not None and result.output == b"ok"
+    assert result.renewals == len(completed) == 1
+
+
+def test_expired_lease_grant_never_launches(tmp_path: Any) -> None:
+    marker = tmp_path / "launched"
+    now = datetime.now(UTC)
+    sup = supervisor(
+        claim=lambda: {
+            "grants": [grant(30, lease_seconds=-1, server_now=now)],
+            "retry_after_ms": 0,
+            "server_time": _fmt(now),
+        },
+        child_command=[
+            sys.executable,
+            "-c",
+            f"open({str(marker)!r}, 'w').write('x')",
+        ],
+    )
+    with pytest.raises(LeaseLost, match="lease already expired"):
+        sup.run_once()
+    assert not marker.exists()
+
+
+def test_renewal_stall_across_lease_expiry_kills_execution() -> None:
+    import threading
+
+    release = threading.Event()
+    # Stalled transport released only after lease expiry (0.4s), so the
+    # execution loop itself must enforce expiry, then settle cleanly.
+    threading.Timer(1.0, release.set).start()
+    now = datetime.now(UTC)
+
+    def renew(_: dict[str, Any]) -> dict[str, Any]:
+        release.wait(timeout=10)
+        return {
+            "lease_expires_at": _fmt(datetime.now(UTC) + timedelta(seconds=30)),
+            "server_time": _fmt(datetime.now(UTC)),
+        }
+
+    sup = supervisor(
+        claim=lambda: {
+            "grants": [grant(30, lease_seconds=0.4, server_now=now)],
+            "retry_after_ms": 0,
+            "server_time": _fmt(now),
+        },
+        renew=renew,
+        renew_interval=0.05,
+        child_command=[sys.executable, "-c", "import time; time.sleep(30)"],
+    )
+    try:
+        with pytest.raises(LeaseLost, match="known lease expiry"):
+            sup.run_once()
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("skew_seconds", [3600, -3600])
+def test_worker_clock_skew_does_not_change_budgets(skew_seconds: float) -> None:
+    # Server clock is an hour ahead of / behind the worker wall clock;
+    # budgets derive from server_time, so execution is unaffected.
+    server_now = datetime.now(UTC) + timedelta(seconds=skew_seconds)
+    sup = supervisor(
+        claim=lambda: {
+            "grants": [grant(30, server_now=server_now)],
+            "retry_after_ms": 0,
+            "server_time": _fmt(server_now),
+        },
+        renew=lambda g: {
+            "lease_expires_at": g["attempt_deadline_at"],
+            "server_time": _fmt(server_now),
+        },
+    )
     result = sup.run_once()
-    returned_at = time.monotonic()
-    assert result is not None
-    assert result.renewals == len(completed) >= 1
-    assert all(moment <= returned_at for moment in completed)
-    time.sleep(0.5)
-    assert len(completed) == result.renewals  # nothing completes afterwards
+    assert result is not None and result.output == mock_output([DIGEST], {})
+
+
+def test_skewed_server_expired_lease_never_launches(tmp_path: Any) -> None:
+    # Lease expired on the server clock even though the worker wall
+    # clock thinks it has an hour left.
+    marker = tmp_path / "launched"
+    server_now = datetime.now(UTC) + timedelta(seconds=3600)
+    sup = supervisor(
+        claim=lambda: {
+            "grants": [grant(30, lease_seconds=-1, server_now=server_now)],
+            "retry_after_ms": 0,
+            "server_time": _fmt(server_now),
+        },
+        child_command=[
+            sys.executable,
+            "-c",
+            f"open({str(marker)!r}, 'w').write('x')",
+        ],
+    )
+    with pytest.raises(LeaseLost, match="lease already expired"):
+        sup.run_once()
+    assert not marker.exists()
 
 
 def test_transient_renewal_failure_retries_within_lease() -> None:
@@ -185,7 +346,10 @@ def test_transient_renewal_failure_retries_within_lease() -> None:
         attempts += 1
         if attempts < 3:
             raise ConnectionError("transport blip")
-        return {"lease_expires_at": g["attempt_deadline_at"]}
+        return {
+            "lease_expires_at": g["attempt_deadline_at"],
+            "server_time": _fmt(datetime.now(UTC)),
+        }
 
     sup = supervisor(
         renew=renew,

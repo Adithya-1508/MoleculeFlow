@@ -2,7 +2,6 @@ import asyncio
 import logging
 from pathlib import Path
 
-from moleculeflow import migrations
 from moleculeflow.api import database_pool
 from moleculeflow.settings import Settings
 from src.moleculeflow.api.artifacts import DEPENDENCY_ERRORS
@@ -21,15 +20,15 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
                 marked, eligible = await artifacts.prepare_cleanup(
                     pool, tenant, identity
                 )
-            except migrations.MigrationError:
-                raise
-            except (*DEPENDENCY_ERRORS, SubmissionError) as error:
+            except Exception as error:
+                # Fail fast (drift and I/O faults fence the run), but name the
+                # candidate so a poison row is findable from logs alone.
                 logging.getLogger(__name__).warning(
                     "Cleanup preparation failed for %s: %s",
                     identity,
                     type(error).__name__,
                 )
-                continue
+                raise
             tombstoned += marked
             if not eligible:
                 continue
@@ -38,27 +37,23 @@ async def reconcile(pool: Pool, root: Path) -> tuple[int, int]:
                 await lease.run(local.discard_input, root, identity.hex)
             except BlockingIOError:
                 continue
-            except migrations.MigrationError:
-                raise
-            except (*DEPENDENCY_ERRORS, SubmissionError) as error:
+            except Exception as error:
                 logging.getLogger(__name__).warning(
                     "Cleanup discard failed for %s: %s",
                     identity,
                     type(error).__name__,
                 )
-                continue
+                raise
             else:
                 try:
                     reclaimed += await artifacts.reclaimed(pool, tenant, identity)
-                except migrations.MigrationError:
-                    raise
-                except (*DEPENDENCY_ERRORS, SubmissionError) as error:
+                except Exception as error:
                     logging.getLogger(__name__).warning(
                         "Cleanup reclaim record failed for %s: %s",
                         identity,
                         type(error).__name__,
                     )
-                    continue
+                    raise
             finally:
                 lease.close()
                 await workers.drained.wait()

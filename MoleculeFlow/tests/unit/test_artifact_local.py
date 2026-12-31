@@ -31,7 +31,9 @@ def test_download_lease_blocks_discard(tmp_path: Path) -> None:
         async with local.FileWorkers(1) as workers:
             lease = await workers.acquire(asyncio.BoundedSemaphore(1))
             try:
-                fd = await lease.run(lease.open_input, root, "0123456789abcdef0123456789abcdef")
+                fd = await lease.run(
+                    lease.open_input, root, "0123456789abcdef0123456789abcdef"
+                )
                 assert fd >= 0
                 with pytest.raises(BlockingIOError):
                     local.discard_input(root, "0123456789abcdef0123456789abcdef")

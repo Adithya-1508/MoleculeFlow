@@ -1032,3 +1032,51 @@ def test_t201_upgrade_preserves_003_and_rolls_back_004_failure(
         print(
             "004 DDL failure preserved the 003 ledger; retry applied 004 exactly once"
         )
+
+
+def test_t201_replay_waits_for_model_revocation(scenario: Scenario) -> None:
+    worker = scenario.workers[0]
+    with TestClient(create_app(scenario.settings)) as client:
+        enqueue(client, scenario)
+        identity = session(worker.register(client))
+        body = claim_body(identity)
+        assert grants(claim(client, worker, body))[0]["disposition"] == "ACTIVE"
+        with psycopg.connect(scenario.seeded.admin) as db:
+            db.execute(
+                "DELETE FROM moleculeflow.worker_models WHERE worker_id = %s",
+                (worker.inventory["worker_id"],),
+            )
+            db.commit()
+        replay = grants(claim(client, worker, body))
+        assert replay[0]["disposition"] == "REVOKED"
+
+
+def test_t201_locked_tenant_does_not_block_other_tenant(
+    scenario: Scenario,
+) -> None:
+    worker = scenario.workers[0]
+    with psycopg.connect(scenario.seeded.admin) as db:
+        db.execute(
+            "INSERT INTO moleculeflow.worker_pool_tenants VALUES (%s, %s)",
+            ("trusted-cpu", OTHER),
+        )
+        db.commit()
+    with TestClient(create_app(scenario.settings)) as client:
+        enqueue(client, scenario, key="first")
+        other_input = scenario.seeded.artifact(uuid4(), OTHER)
+        other_job = enqueue(
+            client,
+            scenario,
+            key="second",
+            tenant_token=OTHER_TOKEN,
+            inputs=[other_input],
+        )
+        identity = session(worker.register(client))
+        with psycopg.connect(scenario.seeded.admin) as db:
+            db.execute(
+                "SELECT id FROM moleculeflow.tenants WHERE id = %s FOR NO KEY UPDATE",
+                (TENANT,),
+            )
+            result = grants(claim(client, worker, claim_body(identity)))
+            db.rollback()
+        assert result and result[0]["job_id"] == other_job

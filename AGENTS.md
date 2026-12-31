@@ -17,7 +17,7 @@ Apply this precedence within project work.
 Use the [roadmap](MoleculeFlow/ROADMAP.md), [traceability matrix](MoleculeFlow/TRACEABILITY.md)
 and [implementation status](MoleculeFlow/docs/operations/implementation-status.md)
 to find the authorized milestone and its evidence. Work within that milestone.
-M0 and M1 (T101–T103) are merged; the v0.2.0 candidate awaits owner sign-off.
+M0 and M1 (T101–T103) are merged; v0.2.0 is released.
 Start the next milestone only after a new owner instruction. Commits and
 pushes require explicit authorization.
 

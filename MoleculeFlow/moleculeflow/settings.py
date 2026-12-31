@@ -28,6 +28,7 @@ class Settings(BaseModel):
     global_artifact_bytes: int = Field(default=4 << 30, ge=0, le=64 << 30)
     artifact_timeout_seconds: int = Field(default=120, ge=1, le=300)
     artifact_cleanup_grace_seconds: int = Field(default=86400, ge=86400, le=2592000)
+    receipt_retention_seconds: int = Field(default=604800, ge=86400, le=2592000)
     tenant_tokens: SecretStr | None = None
     cursor_key: SecretStr | None = None
 

@@ -6,7 +6,7 @@ from moleculeflow.api import database_pool
 from moleculeflow.settings import Settings
 from src.moleculeflow.api.artifacts import DEPENDENCY_ERRORS
 from src.moleculeflow.artifacts import local
-from src.moleculeflow.db import artifacts
+from src.moleculeflow.db import artifacts, retention
 from src.moleculeflow.db.submission import Pool, SubmissionError
 
 
@@ -69,10 +69,16 @@ async def main() -> int:
         async with database_pool(config.reconciler_database_dsn) as pool:
             async with asyncio.timeout(config.artifact_timeout_seconds):
                 tombstoned, reclaimed = await reconcile(pool, config.artifact_root)
+            swept = await retention.sweep(pool, config.receipt_retention_seconds)
     except (*DEPENDENCY_ERRORS, SubmissionError) as error:
         print(f"Artifact reconciliation unavailable ({type(error).__name__}).")
         return 1
     print(f"Artifact reservations tombstoned={tombstoned} reclaimed={reclaimed}")
+    print(
+        "Retention receipts_swept={receipts_swept} "
+        "tombstones_swept={tombstones_swept} "
+        "sessions_swept={sessions_swept}".format(**swept)
+    )
     return 0
 
 

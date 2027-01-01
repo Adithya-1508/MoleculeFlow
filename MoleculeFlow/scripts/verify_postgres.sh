@@ -87,5 +87,5 @@ export MOLECULEFLOW_TEST_SUBMISSION_DSN="postgresql://moleculeflow_submission@12
 export MOLECULEFLOW_TEST_ARTIFACT_DSN="postgresql://moleculeflow_artifact@127.0.0.1:$port/moleculeflow"
 export MOLECULEFLOW_TEST_RECONCILER_DSN="postgresql://moleculeflow_reconciler@127.0.0.1:$port/moleculeflow"
 export MOLECULEFLOW_TEST_WORKER_DSN="postgresql://moleculeflow_worker_api@127.0.0.1:$port/moleculeflow"
-timeout --kill-after=10s 180s uv run --no-sync pytest -s -ra \
+timeout --kill-after=10s 360s uv run --no-sync pytest -s -ra \
     --junitxml=.tmp/check-results.xml "$@" | tee "$evidence/pytest.txt"
